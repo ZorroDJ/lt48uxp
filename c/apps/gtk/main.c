@@ -21655,6 +21655,72 @@ static GdkPaintable *free48_logo_paintable(void) {
     return texture == NULL ? NULL : GDK_PAINTABLE(texture);
 }
 
+static void about_close_clicked(GtkButton *button, gpointer user_data) {
+    (void)button;
+    gtk_window_close(GTK_WINDOW(user_data));
+}
+
+static void show_free48_about(app_widgets *widgets) {
+    GtkWidget *window = gtk_window_new();
+    GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 12);
+    GtkWidget *title_box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
+    GtkWidget *title = gtk_label_new(NULL);
+    GtkWidget *version = gtk_label_new("Version 0.1.0");
+    GtkWidget *comments = gtk_label_new(
+        "This is Free48, a fork of LT48UXP by ashurbanipal-labs. "
+        "Free48 started as a branch of patches, but now supports both "
+        "USB LabTool-48UXP and parallel-port-only LabTool-48 2.x programmers.");
+    GtkWidget *website = gtk_link_button_new_with_label(
+        "https://github.com/ZorroDJ/lt48uxp", "Project website");
+    GtkWidget *close = gtk_button_new_with_label("Close");
+    GdkPaintable *paintable = free48_logo_paintable();
+    gtk_window_set_title(GTK_WINDOW(window), "About Free48");
+    gtk_window_set_transient_for(GTK_WINDOW(window), widgets->window);
+    gtk_window_set_destroy_with_parent(GTK_WINDOW(window), TRUE);
+    gtk_window_set_modal(GTK_WINDOW(window), TRUE);
+    gtk_window_set_resizable(GTK_WINDOW(window), FALSE);
+    gtk_window_set_default_size(GTK_WINDOW(window), 520, 570);
+    gtk_widget_set_margin_top(box, 22);
+    gtk_widget_set_margin_bottom(box, 18);
+    gtk_widget_set_margin_start(box, 24);
+    gtk_widget_set_margin_end(box, 24);
+    if (paintable != NULL) {
+        GtkWidget *picture = gtk_picture_new_for_paintable(paintable);
+        gtk_picture_set_content_fit(GTK_PICTURE(picture),
+                                    GTK_CONTENT_FIT_CONTAIN);
+        gtk_widget_set_size_request(picture, 220, 220);
+        gtk_widget_set_halign(picture, GTK_ALIGN_CENTER);
+        gtk_box_append(GTK_BOX(box), picture);
+        g_object_unref(paintable);
+    }
+    gtk_label_set_markup(GTK_LABEL(title),
+        "<span font_family=\"Liberation Serif, Nimbus Roman, FreeSerif, serif\" "
+        "font_style=\"italic\" font_weight=\"bold\" "
+        "font_size=\"34816\">Free48</span>");
+    gtk_widget_add_css_class(title_box, "about-title");
+    gtk_widget_set_halign(title_box, GTK_ALIGN_CENTER);
+    gtk_box_append(GTK_BOX(title_box), title);
+    gtk_box_append(GTK_BOX(box), title_box);
+    gtk_widget_add_css_class(version, "dim-label");
+    gtk_widget_set_halign(version, GTK_ALIGN_CENTER);
+    gtk_box_append(GTK_BOX(box), version);
+    gtk_label_set_wrap(GTK_LABEL(comments), TRUE);
+    gtk_label_set_justify(GTK_LABEL(comments), GTK_JUSTIFY_CENTER);
+    gtk_label_set_xalign(GTK_LABEL(comments), 0.5F);
+    gtk_widget_set_size_request(comments, 440, -1);
+    gtk_widget_set_halign(comments, GTK_ALIGN_CENTER);
+    gtk_widget_set_margin_top(comments, 8);
+    gtk_box_append(GTK_BOX(box), comments);
+    gtk_widget_set_halign(website, GTK_ALIGN_CENTER);
+    gtk_box_append(GTK_BOX(box), website);
+    gtk_widget_set_halign(close, GTK_ALIGN_CENTER);
+    gtk_widget_set_margin_top(close, 6);
+    g_signal_connect(close, "clicked", G_CALLBACK(about_close_clicked), window);
+    gtk_box_append(GTK_BOX(box), close);
+    gtk_window_set_child(GTK_WINDOW(window), box);
+    gtk_window_present(GTK_WINDOW(window));
+}
+
 static void shell_action(
     GSimpleAction *action, GVariant *parameter, gpointer user_data
 ) {
@@ -21820,26 +21886,7 @@ static void shell_action(
         return;
     }
     if (strcmp(name, "about") == 0) {
-        GtkWidget *about = gtk_about_dialog_new();
-        GdkPaintable *logo;
-        gtk_about_dialog_set_program_name(GTK_ABOUT_DIALOG(about), "Free48");
-        gtk_about_dialog_set_version(GTK_ABOUT_DIALOG(about), "0.1.0");
-        gtk_about_dialog_set_comments(
-            GTK_ABOUT_DIALOG(about),
-            "This is Free48, a fork of LT48UXP by ashurbanipal-labs. "
-            "Free48 started as a branch of patches, but now supports both "
-            "USB LabTool-48UXP and parallel-port-only LabTool-48 2.x "
-            "programmers.");
-        gtk_about_dialog_set_website(
-            GTK_ABOUT_DIALOG(about), "https://github.com/ZorroDJ/lt48uxp");
-        logo = free48_logo_paintable();
-        if (logo != NULL) {
-            gtk_about_dialog_set_logo(GTK_ABOUT_DIALOG(about), logo);
-            g_object_unref(logo);
-        }
-        gtk_window_set_default_size(GTK_WINDOW(about), 640, 540);
-        gtk_window_set_transient_for(GTK_WINDOW(about), widgets->window);
-        gtk_window_present(GTK_WINDOW(about));
+        show_free48_about(widgets);
         return;
     }
     if (strcmp(name, "help-topics") == 0) {
@@ -22654,7 +22701,13 @@ static void install_application_css(void) {
         "  min-width: 0;"
         "  min-height: 28px;"
         "  padding: 4px 7px;"
-        "}");
+        "}"
+        ".about-title {"
+        "  background-image: linear-gradient(to bottom, #2f56cc, #142a86);"
+        "  border-radius: 16px;"
+        "  padding: 6px 30px;"
+        "}"
+        ".about-title label { color: #ffffff; }");
     gtk_style_context_add_provider_for_display(
         gdk_display_get_default(), GTK_STYLE_PROVIDER(provider),
         GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);

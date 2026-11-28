@@ -445,6 +445,7 @@ typedef struct app_widgets {
     char *selected_parallel_path;
     unsigned selected_parallel_kind;
     int parallel_ready;
+    int parallel_autodetect_pending;
     int parallel_permission_warned;
     lt48_reader_identity reader_identity;
     uint8_t identity_bus;
@@ -681,11 +682,13 @@ typedef struct programmer_init_result {
 typedef struct parallel_probe_task {
     char *path;
     unsigned kind;
+    int autodetect;
 } parallel_probe_task;
 
 typedef struct parallel_probe_result {
     char *path;
     unsigned kind;
+    int autodetect;
     lt48_status status;
     lt48_reader_identity identity;
 } parallel_probe_result;
@@ -5086,6 +5089,7 @@ static void parallel_probe_worker(GTask *task, gpointer source_object,
     (void)cancel;
     result->path = g_strdup(request->path);
     result->kind = request->kind;
+    result->autodetect = request->autodetect;
     result->status = lt48_parallel_open(request->path, &port);
     if (result->status == LT48_OK)
         result->status = lt48_parallel_probe_with_flags(port, 1500u,
@@ -5094,6 +5098,25 @@ static void parallel_probe_worker(GTask *task, gpointer source_object,
             &result->identity);
     lt48_parallel_close(port);
     g_task_return_pointer(task, result, parallel_probe_result_free);
+}
+
+static GtkListBoxRow *find_parallel_row(app_widgets *widgets,
+                                        const char *path, unsigned kind) {
+    GtkListBox *box;
+    if (widgets->machine_list == NULL) return NULL;
+    box = GTK_LIST_BOX(widgets->machine_list);
+    for (int index = 0;; ++index) {
+        GtkListBoxRow *row = gtk_list_box_get_row_at_index(box, index);
+        const char *row_path;
+        unsigned row_kind;
+        if (row == NULL) return NULL;
+        row_path = g_object_get_data(G_OBJECT(row),
+                                     "labtool48-parallel-path");
+        row_kind = GPOINTER_TO_UINT(g_object_get_data(G_OBJECT(row),
+                                                      "labtool48-parallel-kind"));
+        if (g_strcmp0(row_path, path) == 0 && row_kind == kind)
+            return row;
+    }
 }
 
 static void parallel_probe_finished(GObject *source, GAsyncResult *async_result,
@@ -5113,6 +5136,30 @@ static void parallel_probe_finished(GObject *source, GAsyncResult *async_result,
         else if (widgets->has_selected_programmer)
             programmer_initialize(NULL, widgets);
         return;
+    }
+    {
+        int identity_ok = result->status == LT48_OK &&
+            result->identity.model[0] != '\0';
+        int classic_220 = identity_ok &&
+            !strcmp(result->identity.model, "LabTool-48") &&
+            !strcmp(result->identity.firmware_version, "2.20");
+        if (result->autodetect &&
+            result->kind == PARALLEL_UXP_BIDIRECTIONAL &&
+            (!identity_ok || classic_220)) {
+            GtkListBoxRow *nibble = find_parallel_row(
+                widgets, result->path, PARALLEL_CLASSIC_NIBBLE);
+            if (nibble != NULL) {
+                widgets->parallel_autodetect_pending = 1;
+                parallel_probe_result_free(result);
+                if (widgets->machine_status != NULL)
+                    gtk_label_set_text(GTK_LABEL(widgets->machine_status),
+                        "Bidirectional probe did not identify a UXP; "
+                        "trying classic nibble…");
+                gtk_list_box_select_row(GTK_LIST_BOX(widgets->machine_list),
+                                        nibble);
+                return;
+            }
+        }
     }
     widgets->parallel_ready = result->status == LT48_OK &&
         result->kind == PARALLEL_CLASSIC_NIBBLE &&
@@ -5157,6 +5204,8 @@ static void parallel_probe_start(app_widgets *widgets) {
     request = g_new0(parallel_probe_task, 1);
     request->path = g_strdup(widgets->selected_parallel_path);
     request->kind = widgets->selected_parallel_kind;
+    request->autodetect = widgets->parallel_autodetect_pending;
+    widgets->parallel_autodetect_pending = 0;
     task = tracked_task_new(widgets, NULL, parallel_probe_finished);
     g_task_set_task_data(task, request, parallel_probe_task_free);
     widgets->programmer_initializing = 1;
@@ -5521,7 +5570,7 @@ static void refresh_programmers(GtkButton *button, gpointer user_data) {
                  kind <= PARALLEL_UXP_BIDIRECTIONAL; ++kind) {
                 GtkWidget *row = parallel_port_row(path, kind, permitted);
                 gtk_list_box_append(GTK_LIST_BOX(widgets->machine_list), row);
-                if (permitted && kind == PARALLEL_CLASSIC_NIBBLE &&
+                if (permitted && kind == PARALLEL_UXP_BIDIRECTIONAL &&
                     parallel_autodetect_row == NULL)
                     parallel_autodetect_row = GTK_LIST_BOX_ROW(row);
                 if (widgets->selected_parallel_kind == kind &&
@@ -5543,12 +5592,13 @@ static void refresh_programmers(GtkButton *button, gpointer user_data) {
             /* No machine chosen yet: probe the first accessible parallel
              * port with the classic nibble identity exchange. This only
              * reads the banner; no socket operation is started. */
+            widgets->parallel_autodetect_pending = 1;
             gtk_list_box_select_row(GTK_LIST_BOX(widgets->machine_list),
                                     parallel_autodetect_row);
             if (widgets->machine_status != NULL)
                 gtk_label_set_text(GTK_LABEL(widgets->machine_status),
                     "Auto-detecting LabTool on the parallel port "
-                    "(classic nibble)…");
+                    "(bidirectional first, then nibble)…");
         } else {
             clear_programmer_target(widgets);
             g_clear_pointer(&widgets->selected_parallel_path, g_free);

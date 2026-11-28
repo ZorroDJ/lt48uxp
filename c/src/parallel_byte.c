@@ -2,6 +2,7 @@
 #include "internal.h"
 
 #include <errno.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
@@ -125,6 +126,9 @@ static lt48_status probe_status_nibble(lt48_parallel_port *port,
             status = nibble_send(port, echo_tokens[i], 0, timeout_ms);
         if (status == LT48_OK) status = nibble_read(port, &value, timeout_ms);
         if (status != LT48_OK) return status;
+        if (getenv("LT48_PARALLEL_PROBE_TRACE"))
+            fprintf(stderr, "nibble echo %02x -> %02x\n",
+                    echo_tokens[i], value);
         if (value != echo_tokens[i]) return LT48_PROTOCOL_ERROR;
     }
     status = nibble_send(port, 0x51u, 1, timeout_ms);
@@ -132,6 +136,8 @@ static lt48_status probe_status_nibble(lt48_parallel_port *port,
     if (status == LT48_OK) status = nibble_send(port, 0x55u, 0, timeout_ms);
     if (status == LT48_OK) status = nibble_read(port, &length, timeout_ms);
     if (status != LT48_OK) return status;
+    if (getenv("LT48_PARALLEL_PROBE_TRACE"))
+        fprintf(stderr, "nibble banner length=%02x\n", length);
     if (length < 20u || length >= sizeof(banner)) return LT48_FORMAT_ERROR;
     for (size_t i = 0u; i < length; ++i) {
         status = nibble_read(port, banner + i, timeout_ms);
@@ -274,6 +280,8 @@ lt48_status lt48_parallel_probe_with_flags(
     }
     status = lt48_parallel_get_status(port, &initial_status);
     if (status != LT48_OK) return status;
+    if (getenv("LT48_PARALLEL_PROBE_TRACE"))
+        fprintf(stderr, "byte probe initial status=%02x\n", initial_status);
     if ((flags & LT48_PARALLEL_PROBE_LEGACY_BOOTSTRAP) != 0u) {
         status = drive_byte(port, 0x00u, 0x0du);
         if (status == LT48_OK) status = drive_byte(port, 0x4cu, 0x07u);
@@ -286,6 +294,8 @@ lt48_status lt48_parallel_probe_with_flags(
     if (status == LT48_OK)
         status = lt48_parallel_receive_internal(port, &length, 1u, timeout_ms);
     if (status != LT48_OK) return status;
+    if (getenv("LT48_PARALLEL_PROBE_TRACE"))
+        fprintf(stderr, "byte probe banner length=%02x\n", length);
     if (length < 20u || length >= sizeof(banner)) return LT48_FORMAT_ERROR;
     status = lt48_parallel_receive_internal(port, banner, length, timeout_ms);
     if (status != LT48_OK) return status;

@@ -1272,10 +1272,11 @@ static void operation_selection_changed(
         gtk_label_set_text(GTK_LABEL(widgets->read_preparation),
             read_qualified && parallel_read_gold_verified(widgets) ?
             "Classic 2.20 parallel Read is gold-verified for this EPROM. "
-            "Use a new output filename." : read_qualified ?
+            "The result is captured in the device buffer; use Save to write "
+            "a file." : read_qualified ?
             "Source-bound Read plan available on classic parallel/nibble. "
             "This device has not been gold-verified on the parallel link. "
-            "Select a range and a new output filename." :
+            "The result is captured in the device buffer." :
             "Source operations use the same plans as USB over the classic "
             "parallel/nibble bridge; unsupported packet forms fail explicitly. "
             "Use the source preflight for this operation.");
@@ -9724,16 +9725,33 @@ static void parallel_read_worker(GTask *task, gpointer source_object,
         status = lt48_buffer_create(request->read_size, 0u, &retained);
     if (status == LT48_OK)
         status = lt48_buffer_write(retained, 0u, image, request->read_size);
-    if (status == LT48_OK) {
-        file = g_file_new_for_path(request->output);
-        stream = g_file_create(file, G_FILE_CREATE_NONE, NULL, &error);
-        if (stream == NULL || !g_output_stream_write_all(
-            G_OUTPUT_STREAM(stream), image, request->read_size, NULL, NULL, &error) ||
-            !g_output_stream_close(G_OUTPUT_STREAM(stream), NULL, &error)) {
-            status = LT48_FILE_ERROR;
-            if (stream != NULL) {
-                (void)g_output_stream_close(G_OUTPUT_STREAM(stream), NULL, NULL);
-                (void)g_file_delete(file, NULL, NULL);
+    char *saved_note = NULL;
+    if (status == LT48_OK && request->output[0] != '\0') {
+        if (g_file_test(request->output, G_FILE_TEST_EXISTS)) {
+            saved_note = g_strdup_printf(
+                "\nExisting file left untouched: %s. The captured image is "
+                "in the device buffer; use Save to write it.",
+                request->output);
+        } else {
+            file = g_file_new_for_path(request->output);
+            stream = g_file_create(file, G_FILE_CREATE_NONE, NULL, &error);
+            if (stream != NULL && g_output_stream_write_all(
+                    G_OUTPUT_STREAM(stream), image, request->read_size,
+                    NULL, NULL, &error) &&
+                g_output_stream_close(G_OUTPUT_STREAM(stream), NULL, &error)) {
+                saved_note = g_strdup_printf("\nSaved to %s.",
+                                             request->output);
+            } else {
+                saved_note = g_strdup_printf(
+                    "\nThe output file could not be written: %s. The captured "
+                    "image is still in the device buffer.",
+                    error == NULL ? "unknown error" : error->message);
+                if (stream != NULL) {
+                    (void)g_output_stream_close(
+                        G_OUTPUT_STREAM(stream), NULL, NULL);
+                    (void)g_file_delete(file, NULL, NULL);
+                }
+                g_clear_error(&error);
             }
         }
     }
@@ -9742,20 +9760,20 @@ static void parallel_read_worker(GTask *task, gpointer source_object,
         lt48_sha256(image, request->read_size, digest);
         digest_hex(digest, sizeof(digest), hex);
         outcome->message = g_strdup_printf(
-            "PARALLEL READ COMPLETE — %zu bytes saved to %s\n"
-            "LabTool-48 2.20 nibble; %s; "
-            "SHA-256 %s\nPower-off, idle FPGA and monitor recheck passed. "
-            "Catalogue ID is not proof of chip identity.",
-            request->read_size, request->output,
+            "PARALLEL READ COMPLETE — %zu bytes captured into the device "
+            "buffer\nLabTool-48 2.20 nibble; %s; SHA-256 %s\n"
+            "Power-off, idle FPGA and monitor recheck passed. "
+            "Catalogue ID is not proof of chip identity.%s",
+            request->read_size,
             request->verified_recipe && request->read_start == 0u &&
             request->read_size == request->device_capacity ?
             "gold-verified EPROM recipe" :
             "source-bound recipe (device not gold-verified on parallel)",
-            hex);
+            hex, saved_note == NULL ? "" : saved_note);
     } else if (error != NULL)
         outcome->message = g_strdup_printf(
-            "Parallel READ failed: %s (%s). Check the output path; "
-            "captured data remains in the resident buffer if available.",
+            "Parallel READ failed: %s (%s). "
+            "Captured data remains in the resident buffer if available.",
             lt48_status_string(status), error->message);
     else if (execution.finalization_phase_count == 0u)
         outcome->message = g_strdup_printf(
@@ -9771,6 +9789,7 @@ static void parallel_read_worker(GTask *task, gpointer source_object,
     outcome->device_capacity = request->device_capacity;
     outcome->device_start = request->read_start;
     outcome->size = retained == NULL ? 0u : request->read_size;
+    g_free(saved_note);
     g_clear_error(&error);
     g_clear_object(&stream);
     g_clear_object(&file);
@@ -9804,17 +9823,10 @@ static void start_parallel_read(app_widgets *widgets) {
         !entry_u32(widgets->read_timeout_entry, UINT32_MAX, &timeout) ||
         start >= bytes || !length || (uint64_t)start + length > bytes ||
         length > 16u * 1024u * 1024u || timeout == 0u ||
-        timeout > 60000u || output == NULL || output[0] == '\0') {
+        timeout > 60000u) {
         gtk_label_set_text(GTK_LABEL(widgets->read_preparation),
             "Parallel Read requires a nonempty range inside the device "
-            "(up to 16 MiB per request), a new output path and a timeout "
-            "from 1 to 60000 ms.");
-        return;
-    }
-    if (g_file_test(output, G_FILE_TEST_EXISTS)) {
-        gtk_label_set_text(GTK_LABEL(widgets->read_preparation),
-            "Output exists: choose a NEW filename. Parallel Read never "
-            "overwrites an existing file.");
+            "(up to 16 MiB per request) and a timeout from 1 to 60000 ms.");
         return;
     }
     if (widgets->read_cancellable != NULL) return;
@@ -9822,7 +9834,7 @@ static void start_parallel_read(app_widgets *widgets) {
     request->port = g_strdup(widgets->selected_parallel_path);
     request->installation = g_strdup(
         lt48_installation_path(widgets->installation));
-    request->output = g_strdup(output);
+    request->output = g_strdup(output == NULL ? "" : output);
     request->timeout = timeout;
     request->read_size = length;
     request->read_start = start;

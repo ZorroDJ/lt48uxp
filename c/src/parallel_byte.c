@@ -20,6 +20,7 @@ struct lt48_parallel_port {
     lt48_parallel_byte_io io;
     void *context;
     int legacy_identified;
+    int byte_identified;
 };
 
 static lt48_status wait_status(lt48_parallel_port *port, uint8_t mask,
@@ -257,6 +258,35 @@ lt48_status lt48_parallel_receive_internal(
     return status;
 }
 
+/* Byte/SPP transport used by the XP/UXP parallel interface (9.50 LTKPB). */
+lt48_status lt48_parallel_byte_send_command_internal(
+    lt48_parallel_port *port, uint8_t value, unsigned timeout_ms
+) {
+    if (port == NULL || timeout_ms == 0u || timeout_ms > 60000u)
+        return LT48_INVALID_ARGUMENT;
+    if (!port->byte_identified) return LT48_SAFETY_REJECTED;
+    return write_byte(port, value, 0x0du, timeout_ms);
+}
+
+lt48_status lt48_parallel_byte_send_data_internal(
+    lt48_parallel_port *port, uint8_t value, unsigned timeout_ms
+) {
+    if (port == NULL || timeout_ms == 0u || timeout_ms > 60000u)
+        return LT48_INVALID_ARGUMENT;
+    if (!port->byte_identified) return LT48_SAFETY_REJECTED;
+    return write_byte(port, value, 0x07u, timeout_ms);
+}
+
+lt48_status lt48_parallel_byte_receive_internal(
+    lt48_parallel_port *port, uint8_t *value, unsigned timeout_ms
+) {
+    if (port == NULL || value == NULL || timeout_ms == 0u ||
+        timeout_ms > 60000u)
+        return LT48_INVALID_ARGUMENT;
+    if (!port->byte_identified) return LT48_SAFETY_REJECTED;
+    return read_byte(port, value, timeout_ms);
+}
+
 lt48_status lt48_parallel_probe_with_flags(
     lt48_parallel_port *port, unsigned timeout_ms, unsigned flags,
     lt48_reader_identity *out_identity
@@ -276,6 +306,7 @@ lt48_status lt48_parallel_probe_with_flags(
     memset(out_identity, 0, sizeof(*out_identity));
     out_identity->serial_status = LT48_UNSUPPORTED;
     port->legacy_identified = 0;
+    port->byte_identified = 0;
     if ((flags & LT48_PARALLEL_PROBE_STATUS_NIBBLE) != 0u) {
         status = probe_status_nibble(port, timeout_ms, out_identity);
         if (status == LT48_OK &&
@@ -319,7 +350,9 @@ lt48_status lt48_parallel_probe_with_flags(
             fprintf(stderr, " %02x", banner[i]);
         fprintf(stderr, "\n");
     }
-    return lt48_parse_monitor_banner_internal(banner, length, out_identity);
+    status = lt48_parse_monitor_banner_internal(banner, length, out_identity);
+    if (status == LT48_OK) port->byte_identified = 1;
+    return status;
 }
 
 static lt48_status monitor_ram_transfer(
@@ -400,6 +433,44 @@ lt48_status lt48_parallel_monitor_driver_fpga(
     for (size_t i = 0u; status == LT48_OK && i < size; ++i)
         status = nibble_send(port, image[i], 1, timeout_ms);
     if (status != LT48_OK) port->legacy_identified = 0;
+    return status;
+}
+
+lt48_status lt48_parallel_byte_driver_fpga(
+    lt48_parallel_port *port, const unsigned char *image,
+    size_t size, unsigned timeout_ms
+) {
+    static const unsigned char d127_sha[32] = {
+        0x8c,0x82,0x2c,0x44,0x9f,0x06,0x22,0x7d,
+        0x5f,0x96,0x27,0xb4,0x55,0x59,0x30,0xfb,
+        0x14,0xe7,0x28,0x40,0x66,0x21,0xaf,0x49,
+        0xfb,0xc7,0x67,0xad,0x5a,0xc5,0xdb,0x42
+    };
+    static const unsigned char idle_sha[32] = {
+        0x16,0x05,0xd6,0x10,0xbc,0x48,0xdc,0x5a,
+        0x38,0x78,0xd0,0x63,0x3e,0xaa,0xf3,0x47,
+        0x3b,0xc0,0x1c,0xed,0xbf,0xcf,0x1c,0xff,
+        0x04,0x09,0xd3,0x3a,0xd0,0x8f,0x0b,0xab
+    };
+    static const unsigned char args[] = {0xaau,0x55u};
+    unsigned char digest[32];
+    lt48_status status;
+    if (port == NULL || image == NULL || size != 2778u ||
+        timeout_ms == 0u || timeout_ms > 60000u)
+        return LT48_INVALID_ARGUMENT;
+    if (!port->byte_identified) return LT48_SAFETY_REJECTED;
+    lt48_sha256(image, size, digest);
+    if (memcmp(digest, d127_sha, sizeof(digest)) != 0 &&
+        memcmp(digest, idle_sha, sizeof(digest)) != 0)
+        return LT48_SAFETY_REJECTED;
+    status = port->io.set_direction(port->context, 0);
+    if (status == LT48_OK)
+        status = lt48_parallel_send_command_internal(
+            port, 0x38u, args, sizeof(args), timeout_ms);
+    for (size_t i = 0u; status == LT48_OK && i < size; ++i)
+        status = lt48_parallel_byte_send_data_internal(
+            port, image[i], timeout_ms);
+    if (status != LT48_OK) port->byte_identified = 0;
     return status;
 }
 

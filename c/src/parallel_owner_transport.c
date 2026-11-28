@@ -15,7 +15,7 @@ struct lt48_parallel_owner_transport {
     uint8_t signature[2], pins[6], command_byte;
     uint8_t reply[512];
     size_t reply_size, bulk_remaining, stage_remaining;
-    int ttl_bulk, upgrade_packet_size;
+    int ttl_bulk, upgrade_packet_size, byte_mode;
     unsigned packets, sent, received, read_blocks, ttl_reads;
 };
 
@@ -24,7 +24,9 @@ static unsigned word(const unsigned char *p) {
 }
 
 static lt48_status send_byte(lt48_parallel_owner_transport *s, uint8_t byte) {
-    lt48_status status=lt48_parallel_monitor_send_internal(s->port,byte,s->timeout_ms);
+    lt48_status status=s->byte_mode ?
+        lt48_parallel_byte_send_command_internal(s->port,byte,s->timeout_ms) :
+        lt48_parallel_monitor_send_internal(s->port,byte,s->timeout_ms);
     ++s->sent;
     if(status!=LT48_OK && getenv("LT48_PARALLEL_OWNER_TRACE"))
         fprintf(stderr,"LTKP1 send failed byte#%u value=%02x status=%s\n",
@@ -33,8 +35,9 @@ static lt48_status send_byte(lt48_parallel_owner_transport *s, uint8_t byte) {
 }
 
 static lt48_status send_payload(lt48_parallel_owner_transport *s, uint8_t byte) {
-    lt48_status status=lt48_parallel_monitor_payload_internal(
-        s->port,byte,s->timeout_ms);
+    lt48_status status=s->byte_mode ?
+        lt48_parallel_byte_send_data_internal(s->port,byte,s->timeout_ms) :
+        lt48_parallel_monitor_payload_internal(s->port,byte,s->timeout_ms);
     ++s->sent;
     if(status!=LT48_OK && getenv("LT48_PARALLEL_OWNER_TRACE"))
         fprintf(stderr,"LTKP1 payload failed byte#%u value=%02x status=%s\n",
@@ -43,8 +46,9 @@ static lt48_status send_payload(lt48_parallel_owner_transport *s, uint8_t byte) 
 }
 
 static lt48_status receive_byte(lt48_parallel_owner_transport *s, uint8_t *out) {
-    lt48_status status=lt48_parallel_monitor_receive_internal(
-        s->port,out,s->timeout_ms);
+    lt48_status status=s->byte_mode ?
+        lt48_parallel_byte_receive_internal(s->port,out,s->timeout_ms) :
+        lt48_parallel_monitor_receive_internal(s->port,out,s->timeout_ms);
     ++s->received;
     if(status!=LT48_OK && getenv("LT48_PARALLEL_OWNER_TRACE"))
         fprintf(stderr,"LTKP1 receive failed byte#%u status=%s\n",
@@ -179,8 +183,8 @@ static lt48_status transport_write(void *context,uint8_t endpoint,
          * 6D. ROM 2.20 has the same active 0F handler but command 6D is
          * RET; its command table begins at 026B. The 14.40 applets read
          * this pointer at run time. */
-        if(size>=6u && data[1]==1u && data[2]==0x0fu && data[3]==1u &&
-           data[4]==7u && data[5]==0u){
+        if(!s->byte_mode && size>=6u && data[1]==1u && data[2]==0x0fu &&
+           data[3]==1u && data[4]==7u && data[5]==0u){
             const unsigned char table[]={0x6bu,0x02u};
             status=lt48_parallel_monitor_ram_write(s->port,0x4850u,
                 table,sizeof(table),s->timeout_ms);
@@ -269,8 +273,8 @@ static lt48_status transport_read(void *context,uint8_t endpoint,
     return LT48_OK;
 }
 
-lt48_status lt48_parallel_owner_transport_open(
-    lt48_parallel_port *port,unsigned timeout_ms,
+lt48_status lt48_parallel_owner_transport_open_mode(
+    lt48_parallel_port *port,int byte_mode,unsigned timeout_ms,
     lt48_parallel_owner_transport **out_transport
 ) {
     if(port==NULL || out_transport==NULL || timeout_ms==0u || timeout_ms>60000u)
@@ -280,7 +284,16 @@ lt48_status lt48_parallel_owner_transport_open(
     (*out_transport)->port=port;
     (*out_transport)->timeout_ms=timeout_ms;
     (*out_transport)->packet_size=512u;
+    (*out_transport)->byte_mode=byte_mode!=0;
     return LT48_OK;
+}
+
+lt48_status lt48_parallel_owner_transport_open(
+    lt48_parallel_port *port,unsigned timeout_ms,
+    lt48_parallel_owner_transport **out_transport
+) {
+    return lt48_parallel_owner_transport_open_mode(port,0,timeout_ms,
+                                                   out_transport);
 }
 
 const lt48_protocol_transport *lt48_parallel_owner_transport_api(void) {
@@ -315,32 +328,65 @@ static lt48_status release_after_finalization(void *context) {
     return LT48_OK;
 }
 
-static lt48_status identify_220(lt48_parallel_port *port,unsigned timeout_ms) {
-    lt48_reader_identity identity;
-    lt48_status status=lt48_parallel_probe_with_flags(port,timeout_ms,
+static lt48_status identify_kind(lt48_parallel_port *port,unsigned kind,
+    unsigned timeout_ms) {
+    lt48_reader_identity identity={0};
+    lt48_status status;
+    if(kind==LT48_PARALLEL_KIND_UXP_BYTE){
+        status=lt48_parallel_probe_with_flags(port,timeout_ms,0u,&identity);
+        if(status==LT48_OK && strcmp(identity.model,"LabTool-48UXP"))
+            return LT48_SAFETY_REJECTED;
+        return status;
+    }
+    status=lt48_parallel_probe_with_flags(port,timeout_ms,
         LT48_PARALLEL_PROBE_STATUS_NIBBLE,&identity);
     if(status==LT48_OK && (strcmp(identity.model,"LabTool-48") ||
         strcmp(identity.firmware_version,"2.20")))return LT48_SAFETY_REJECTED;
     return status;
 }
 
-static lt48_status physical_finalization(lt48_parallel_port *port,
-    const unsigned char *idle,unsigned timeout_ms,int reidentify) {
-    lt48_status status=reidentify?identify_220(port,timeout_ms):LT48_OK;
+static lt48_status identify_transport(lt48_parallel_port *port,
+    unsigned timeout_ms,unsigned *out_kind) {
+    lt48_reader_identity identity={0};
+    lt48_status status=lt48_parallel_probe_with_flags(port,timeout_ms,0u,
+                                                        &identity);
+    if(status==LT48_OK && !strcmp(identity.model,"LabTool-48UXP")){
+        *out_kind=LT48_PARALLEL_KIND_UXP_BYTE;
+        return LT48_OK;
+    }
+    status=identify_kind(port,LT48_PARALLEL_KIND_CLASSIC_NIBBLE,timeout_ms);
+    if(status==LT48_OK)*out_kind=LT48_PARALLEL_KIND_CLASSIC_NIBBLE;
+    return status;
+}
+
+static lt48_status send_reset_kind(lt48_parallel_port *port,unsigned kind,
+    unsigned timeout_ms) {
     static const uint8_t reset[]={0x49u,0xaau,0x55u};
+    if(kind==LT48_PARALLEL_KIND_UXP_BYTE)
+        return lt48_parallel_send_command_internal(port,reset[0],reset+1,2u,
+                                                   timeout_ms);
+    lt48_status status=LT48_OK;
     for(size_t i=0;i<sizeof(reset) && status==LT48_OK;i++)
         status=lt48_parallel_monitor_send_internal(port,reset[i],timeout_ms);
-    if(status==LT48_OK)status=identify_220(port,timeout_ms);
-    if(status==LT48_OK)status=lt48_parallel_monitor_driver_fpga(
-        port,idle,2778u,timeout_ms);
-    if(status==LT48_OK)status=identify_220(port,timeout_ms);
+    return status;
+}
+
+static lt48_status physical_finalization(lt48_parallel_port *port,
+    unsigned kind,const unsigned char *idle,unsigned timeout_ms,int reidentify) {
+    lt48_status status=reidentify?identify_kind(port,kind,timeout_ms):LT48_OK;
+    if(status==LT48_OK)status=send_reset_kind(port,kind,timeout_ms);
+    if(status==LT48_OK)status=identify_kind(port,kind,timeout_ms);
+    if(status==LT48_OK)status=(kind==LT48_PARALLEL_KIND_UXP_BYTE?
+        lt48_parallel_byte_driver_fpga(port,idle,2778u,timeout_ms):
+        lt48_parallel_monitor_driver_fpga(port,idle,2778u,timeout_ms));
+    if(status==LT48_OK)status=identify_kind(port,kind,timeout_ms);
     return status;
 }
 
 static lt48_status parallel_read_device(
     lt48_parallel_port *port,const lt48_installation *installation,
-    size_t selected,uint32_t start,uint32_t length,unsigned timeout_ms,
-    unsigned char *out_data,size_t capacity,
+    size_t selected,unsigned kind,uint32_t start,uint32_t length,
+    unsigned timeout_ms,unsigned char *out_data,size_t capacity,
     lt48_m37_snapshot_read_execution_result *out_result,
     const char *expected_plan
 ) {
@@ -374,9 +420,9 @@ static lt48_status parallel_read_device(
         lt48_installation_path(installation),&idle,&idle_size);
     if(status==LT48_OK && idle_size!=2778u)status=LT48_SAFETY_REJECTED;
     if(status==LT48_OK)status=lt48_m37_read_collector_create(plan,&collector);
-    if(status==LT48_OK)status=identify_220(port,timeout_ms);
-    if(status==LT48_OK)status=lt48_parallel_owner_transport_open(
-        port,timeout_ms,&bridge);
+    if(status==LT48_OK)status=identify_kind(port,kind,timeout_ms);
+    if(status==LT48_OK)status=lt48_parallel_owner_transport_open_mode(
+        port,kind==LT48_PARALLEL_KIND_UXP_BYTE,timeout_ms,&bridge);
     if(status==LT48_OK){
         const lt48_cleanup_action release={
             "release-interface",release_after_finalization,NULL
@@ -387,7 +433,7 @@ static lt48_status parallel_read_device(
             phases,16u,out_result);
     }
     if(bridge!=NULL){
-        lt48_status cleanup=physical_finalization(port,idle,timeout_ms,
+        lt48_status cleanup=physical_finalization(port,kind,idle,timeout_ms,
                                                     status!=LT48_OK);
         if(cleanup!=LT48_OK)status=LT48_CLEANUP_FAILED;
     }
@@ -404,13 +450,26 @@ static lt48_status parallel_read_device(
     return status;
 }
 
+lt48_status lt48_parallel_read_device_kind(
+    lt48_parallel_port *port,const lt48_installation *installation,
+    size_t device_index,unsigned kind,uint32_t start,uint32_t length,
+    unsigned timeout_ms,unsigned char *out_data,size_t capacity,
+    lt48_m37_snapshot_read_execution_result *out_result
+) {
+    return parallel_read_device(port,installation,device_index,kind,start,
+        length,timeout_ms,out_data,capacity,out_result,NULL);
+}
+
 lt48_status lt48_parallel_read_device(
     lt48_parallel_port *port,const lt48_installation *installation,
     size_t device_index,uint32_t start,uint32_t length,unsigned timeout_ms,
     unsigned char *out_data,size_t capacity,
     lt48_m37_snapshot_read_execution_result *out_result
 ) {
-    return parallel_read_device(port,installation,device_index,start,length,
+    unsigned kind=0u;
+    lt48_status status=identify_transport(port,timeout_ms,&kind);
+    if(status!=LT48_OK)return status;
+    return parallel_read_device(port,installation,device_index,kind,start,length,
         timeout_ms,out_data,capacity,out_result,NULL);
 }
 
@@ -431,7 +490,8 @@ static lt48_status read_verified_eprom(
         selected=i;++matches;
     }
     if(matches!=1u)return LT48_NOT_FOUND;
-    return parallel_read_device(port,installation,selected,0u,bytes,timeout_ms,
+    return parallel_read_device(port,installation,selected,
+        LT48_PARALLEL_KIND_CLASSIC_NIBBLE,0u,bytes,timeout_ms,
         out_data,capacity,out_result,expected_plan);
 }
 

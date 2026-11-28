@@ -2264,10 +2264,25 @@ LT48_API lt48_status lt48_parallel_read_device(
     unsigned timeout_ms, unsigned char *out_data, size_t capacity,
     lt48_m37_snapshot_read_execution_result *out_result
 );
-/* Open an identified classic 2.20 nibble reader through the same programmer
- * operation engine as USB. The programmer owns the ppdev claim until close. */
+LT48_API lt48_status lt48_parallel_read_device_kind(
+    lt48_parallel_port *port, const lt48_installation *installation,
+    size_t device_index, unsigned kind, uint32_t start, uint32_t length,
+    unsigned timeout_ms, unsigned char *out_data, size_t capacity,
+    lt48_m37_snapshot_read_execution_result *out_result
+);
+/* Parallel programmer transports. Values are stable and used by the GUI. */
+#define LT48_PARALLEL_KIND_CLASSIC_NIBBLE 1u
+#define LT48_PARALLEL_KIND_UXP_BYTE 2u
+/* Open an identified parallel reader through the same programmer operation
+ * engine as USB. CLASSIC_NIBBLE requires LabTool-48 firmware 2.20; UXP_BYTE
+ * uses the 9.50 byte/SPP transport and requires a LabTool-48UXP identity.
+ * The programmer owns the ppdev claim until close. */
 LT48_API lt48_status lt48_programmer_open_parallel(
     const char *path, unsigned timeout_ms, lt48_programmer **out_programmer
+);
+LT48_API lt48_status lt48_programmer_open_parallel_kind(
+    const char *path, unsigned kind, unsigned timeout_ms,
+    lt48_programmer **out_programmer
 );
 LT48_API void lt48_parallel_close(lt48_parallel_port *port);
 

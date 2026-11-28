@@ -9,6 +9,10 @@ lt48_status lt48_parallel_owner_transport_open(
     lt48_parallel_port *port, unsigned timeout_ms,
     lt48_parallel_owner_transport **out_transport
 );
+lt48_status lt48_parallel_owner_transport_open_mode(
+    lt48_parallel_port *port, int byte_mode, unsigned timeout_ms,
+    lt48_parallel_owner_transport **out_transport
+);
 const lt48_protocol_transport *lt48_parallel_owner_transport_api(void);
 lt48_status lt48_parallel_owner_transport_bulk(
     void *context, uint8_t endpoint, unsigned char *data,

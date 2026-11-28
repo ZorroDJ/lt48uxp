@@ -313,24 +313,31 @@ static lt48_status parallel_release_backend(void *context) {
     return LT48_OK;
 }
 
-lt48_status lt48_programmer_open_parallel(
-    const char *path,unsigned timeout_ms,lt48_programmer **out_programmer
+lt48_status lt48_programmer_open_parallel_kind(
+    const char *path,unsigned kind,unsigned timeout_ms,
+    lt48_programmer **out_programmer
 ) {
     lt48_parallel_port *port=NULL;
     lt48_parallel_owner_transport *bridge=NULL;
     lt48_reader_identity identity={0};
     lt48_programmer *programmer;
     lt48_status status;
-    if(path==NULL || out_programmer==NULL || !timeout_ms || timeout_ms>60000u)
+    int byte_mode=kind==LT48_PARALLEL_KIND_UXP_BYTE;
+    if(path==NULL || out_programmer==NULL || !timeout_ms || timeout_ms>60000u ||
+       (kind!=LT48_PARALLEL_KIND_CLASSIC_NIBBLE &&
+        kind!=LT48_PARALLEL_KIND_UXP_BYTE))
         return LT48_INVALID_ARGUMENT;
     *out_programmer=NULL;
     status=lt48_parallel_open(path,&port);
     if(status==LT48_OK)status=lt48_parallel_probe_with_flags(port,timeout_ms,
-        LT48_PARALLEL_PROBE_STATUS_NIBBLE,&identity);
-    if(status==LT48_OK && (strcmp(identity.model,"LabTool-48") ||
-        strcmp(identity.firmware_version,"2.20")))status=LT48_UNSUPPORTED;
-    if(status==LT48_OK)status=lt48_parallel_owner_transport_open(
-        port,timeout_ms,&bridge);
+        byte_mode?0u:LT48_PARALLEL_PROBE_STATUS_NIBBLE,&identity);
+    if(status==LT48_OK && (byte_mode ?
+        strcmp(identity.model,"LabTool-48UXP") :
+        (strcmp(identity.model,"LabTool-48") ||
+         strcmp(identity.firmware_version,"2.20"))))
+        status=LT48_UNSUPPORTED;
+    if(status==LT48_OK)status=lt48_parallel_owner_transport_open_mode(
+        port,byte_mode,timeout_ms,&bridge);
     if(status!=LT48_OK){
         lt48_parallel_close(port);
         return status;
@@ -356,6 +363,13 @@ lt48_status lt48_programmer_open_parallel(
     atomic_init(&programmer->progress_cleanup_count,0u);
     *out_programmer=programmer;
     return LT48_OK;
+}
+
+lt48_status lt48_programmer_open_parallel(
+    const char *path,unsigned timeout_ms,lt48_programmer **out_programmer
+) {
+    return lt48_programmer_open_parallel_kind(path,
+        LT48_PARALLEL_KIND_CLASSIC_NIBBLE,timeout_ms,out_programmer);
 }
 
 void lt48_programmer_close(lt48_programmer *programmer) {

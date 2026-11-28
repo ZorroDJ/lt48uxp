@@ -44,5 +44,19 @@ lt48_status lt48_parallel_receive_internal(
     lt48_parallel_port *port, unsigned char *data, size_t size,
     unsigned timeout_ms
 );
+/* Byte/SPP owner bridge for the XP/UXP parallel interface (9.50 LTKPB). */
+lt48_status lt48_parallel_byte_send_command_internal(
+    lt48_parallel_port *port, uint8_t value, unsigned timeout_ms
+);
+lt48_status lt48_parallel_byte_send_data_internal(
+    lt48_parallel_port *port, uint8_t value, unsigned timeout_ms
+);
+lt48_status lt48_parallel_byte_receive_internal(
+    lt48_parallel_port *port, uint8_t *value, unsigned timeout_ms
+);
+lt48_status lt48_parallel_byte_driver_fpga(
+    lt48_parallel_port *port, const unsigned char *image,
+    size_t size, unsigned timeout_ms
+);
 
 #endif

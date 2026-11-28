@@ -297,13 +297,21 @@ lt48_status lt48_parallel_probe_with_flags(
     if (status != LT48_OK) return status;
     status = lt48_parallel_send_command_internal(
         port, 0x51u, signature, sizeof(signature), timeout_ms);
+    /* The original 9.50 host sends a zero data byte before every read. */
+    if (status == LT48_OK)
+        status = write_byte(port, 0x00u, 0x07u, timeout_ms);
     if (status == LT48_OK)
         status = lt48_parallel_receive_internal(port, &length, 1u, timeout_ms);
     if (status != LT48_OK) return status;
     if (getenv("LT48_PARALLEL_PROBE_TRACE"))
         fprintf(stderr, "byte probe banner length=%02x\n", length);
     if (length < 20u || length >= sizeof(banner)) return LT48_FORMAT_ERROR;
-    status = lt48_parallel_receive_internal(port, banner, length, timeout_ms);
+    for (size_t i = 0u; i < length && status == LT48_OK; ++i) {
+        status = write_byte(port, 0x00u, 0x07u, timeout_ms);
+        if (status == LT48_OK)
+            status = lt48_parallel_receive_internal(port, banner + i, 1u,
+                                                    timeout_ms);
+    }
     if (status != LT48_OK) return status;
     if (getenv("LT48_PARALLEL_PROBE_TRACE")) {
         fprintf(stderr, "byte probe banner:");

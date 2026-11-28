@@ -1,3 +1,6 @@
+# Editor/backup files must never be committed.
+*~
+
 # Bring-your-own inputs must never enter this distribution repository.
 *.[rR][eE][zZ]
 *.[eE][xX][eE]

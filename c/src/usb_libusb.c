@@ -3,6 +3,7 @@
 #include <stdio.h>
 
 #include "internal.h"
+#include "parallel_owner_transport.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -306,12 +307,65 @@ lt48_status lt48_programmer_open(
     return LT48_OK;
 }
 
+static lt48_status parallel_release_backend(void *context) {
+    /* Keep the ppdev claim until the owner's cleanup has completed. */
+    (void)context;
+    return LT48_OK;
+}
+
+lt48_status lt48_programmer_open_parallel(
+    const char *path,unsigned timeout_ms,lt48_programmer **out_programmer
+) {
+    lt48_parallel_port *port=NULL;
+    lt48_parallel_owner_transport *bridge=NULL;
+    lt48_reader_identity identity={0};
+    lt48_programmer *programmer;
+    lt48_status status;
+    if(path==NULL || out_programmer==NULL || !timeout_ms || timeout_ms>60000u)
+        return LT48_INVALID_ARGUMENT;
+    *out_programmer=NULL;
+    status=lt48_parallel_open(path,&port);
+    if(status==LT48_OK)status=lt48_parallel_probe_with_flags(port,timeout_ms,
+        LT48_PARALLEL_PROBE_STATUS_NIBBLE,&identity);
+    if(status==LT48_OK && (strcmp(identity.model,"LabTool-48") ||
+        strcmp(identity.firmware_version,"2.20")))status=LT48_UNSUPPORTED;
+    if(status==LT48_OK)status=lt48_parallel_owner_transport_open(
+        port,timeout_ms,&bridge);
+    if(status!=LT48_OK){
+        lt48_parallel_close(port);
+        return status;
+    }
+    programmer=calloc(1,sizeof(*programmer));
+    if(programmer==NULL){
+        lt48_parallel_owner_transport_close(bridge);
+        lt48_parallel_close(port);
+        return LT48_NO_MEMORY;
+    }
+    programmer->parallel_port=port;
+    programmer->parallel_bridge=bridge;
+    programmer->interface_claimed=1;
+    programmer->backend_context=bridge;
+    programmer->bulk=lt48_parallel_owner_transport_bulk;
+    programmer->release=parallel_release_backend;
+    atomic_init(&programmer->progress_revision,0u);
+    atomic_init(&programmer->progress_stage,LT48_EXECUTION_IDLE);
+    atomic_init(&programmer->progress_completed,0u);
+    atomic_init(&programmer->progress_total,0u);
+    atomic_init(&programmer->progress_cleanup_phase,0u);
+    atomic_init(&programmer->progress_cleanup_index,0u);
+    atomic_init(&programmer->progress_cleanup_count,0u);
+    *out_programmer=programmer;
+    return LT48_OK;
+}
+
 void lt48_programmer_close(lt48_programmer *programmer) {
     if (programmer == NULL) {
         return;
     }
     (void)release_claim(programmer);
     if (programmer->handle != NULL) libusb_close(programmer->handle);
+    lt48_parallel_owner_transport_close(programmer->parallel_bridge);
+    lt48_parallel_close(programmer->parallel_port);
     free(programmer);
 }
 

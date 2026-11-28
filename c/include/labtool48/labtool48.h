@@ -51,6 +51,7 @@ typedef enum lt48_status {
 
 typedef struct lt48_context lt48_context;
 typedef struct lt48_programmer lt48_programmer;
+typedef struct lt48_parallel_port lt48_parallel_port;
 typedef struct lt48_rez lt48_rez;
 typedef struct lt48_installation lt48_installation;
 typedef struct lt48_compact_wave lt48_compact_wave;
@@ -2189,6 +2190,86 @@ LT48_API lt48_status lt48_programmer_identify(
     lt48_programmer *programmer, const char *serial_applet_path,
     unsigned timeout_ms, lt48_reader_identity *out_identity
 );
+
+/* Linux ppdev transports: 9.50 byte/bidirectional probe by default, or
+ * explicit 4.65 LTKP1 status-nibble. The latter has source-bound classic
+ * 27128/27512 READ; no parallel programming command is exposed.
+ * Use an exact /dev/parportN path. */
+LT48_API lt48_status lt48_parallel_open(
+    const char *path, lt48_parallel_port **out_port
+);
+LT48_API lt48_status lt48_parallel_probe(
+    lt48_parallel_port *port, unsigned timeout_ms,
+    lt48_reader_identity *out_identity
+);
+#define LT48_PARALLEL_PROBE_LEGACY_BOOTSTRAP 1u
+/* Check two 4C echoes before 51 AA55. Mutually exclusive with DOS bootstrap. */
+#define LT48_PARALLEL_PROBE_STATUS_NIBBLE 2u
+LT48_API lt48_status lt48_parallel_probe_with_flags(
+    lt48_parallel_port *port, unsigned timeout_ms, unsigned flags,
+    lt48_reader_identity *out_identity
+);
+LT48_API lt48_status lt48_parallel_get_status(
+    lt48_parallel_port *port, uint8_t *out_status
+);
+/* Read the monitor's internal 4000-BFFF RAM on an identified firmware 2.20
+ * reader. This never reads a chip in the ZIF socket. */
+LT48_API lt48_status lt48_parallel_monitor_ram_read(
+    lt48_parallel_port *port, uint16_t address, unsigned char *out_data,
+    size_t size, unsigned timeout_ms
+);
+/* Upload to the same internal RAM region, without executing it or selecting
+ * socket supplies. Requires a successful 2.20 status-nibble probe. */
+LT48_API lt48_status lt48_parallel_monitor_ram_write(
+    lt48_parallel_port *port, uint16_t address, const unsigned char *data,
+    size_t size, unsigned timeout_ms
+);
+/* Load one exact, previously identified 2778-byte XC3030 Driver image into
+ * a 2.20 programmer. May change socket pin behavior; does not select supply
+ * voltages or execute a chip operation. */
+LT48_API lt48_status lt48_parallel_monitor_driver_fpga(
+    lt48_parallel_port *port, const unsigned char *image,
+    size_t size, unsigned timeout_ms
+);
+/* Execute only a fixed communication probe at B000 (C800 -> A5, RET), then
+ * restore the previous ten RAM bytes. No socket supplies or chip pins. */
+LT48_API lt48_status lt48_parallel_monitor_execution_probe(
+    lt48_parallel_port *port, unsigned timeout_ms, uint8_t *out_reply
+);
+/* Read precisely 16 KiB using the source-bound 14.40 AMD Am27128/D4f plan on
+ * an identified classic 2.20 LTKP1 status-nibble transport. A catalogue ID
+ * is not required for this EPROM; successful acquisition requires all bytes,
+ * powered finalization, monitor reset, idle FPGA and a final identity probe. */
+LT48_API lt48_status lt48_parallel_read_27128(
+    lt48_parallel_port *port, const lt48_installation *installation,
+    unsigned timeout_ms, unsigned char *out_data, size_t capacity,
+    lt48_m37_snapshot_read_execution_result *out_result
+);
+/* The independently gold-verified 64 KiB D55 27512 source uses the same
+ * LTKP1 nibble transport. OKI:MSM27512AS supplies an ID-neutral electrical
+ * recipe; this is a READ-only capability, not a manufacturer assertion. */
+LT48_API lt48_status lt48_parallel_read_27512(
+    lt48_parallel_port *port, const lt48_installation *installation,
+    unsigned timeout_ms, unsigned char *out_data, size_t capacity,
+    lt48_m37_snapshot_read_execution_result *out_result
+);
+/* Execute a source-bound M37 READ through an identified 2.20 status-nibble
+ * transport for the selected catalogue entry. The same resource validator,
+ * operation plan, capture and cleanup are used as on USB; a plan unsupported
+ * by the bridge fails explicitly. No device identity is inferred from the
+ * catalogue entry or from successful transport I/O. */
+LT48_API lt48_status lt48_parallel_read_device(
+    lt48_parallel_port *port, const lt48_installation *installation,
+    size_t device_index, uint32_t start, uint32_t length,
+    unsigned timeout_ms, unsigned char *out_data, size_t capacity,
+    lt48_m37_snapshot_read_execution_result *out_result
+);
+/* Open an identified classic 2.20 nibble reader through the same programmer
+ * operation engine as USB. The programmer owns the ppdev claim until close. */
+LT48_API lt48_status lt48_programmer_open_parallel(
+    const char *path, unsigned timeout_ms, lt48_programmer **out_programmer
+);
+LT48_API void lt48_parallel_close(lt48_parallel_port *port);
 
 /*
  * Perform only the two proved 4.20 transport initialization exchanges. The

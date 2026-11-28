@@ -176,8 +176,9 @@ limitations remain visible; publication does not waive them. Test only devices
 whose contents you may alter. [Testing/reporting guide](docs/TESTING.md).
 
 The packages contain no vendor `.rez`, Windows executable, USB firmware, vendor
-FPGA bitstream or private imported object. The sole shipped applet `.bin` is a
-38-byte routine authored in this project; its assembly and encoder are included.
+FPGA bitstream or private imported object. The shipped applet binaries are a
+38-byte routine and the 414-byte identity ZAPPLET authored in this project;
+their assembly and build/check tools are included.
 No license for vendor material is conveyed. No additional open-source license
 is selected by this publication; dependency licenses continue to apply.
 

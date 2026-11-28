@@ -18,16 +18,21 @@ with tempfile.TemporaryDirectory(prefix='lt48-pack-') as temp:
  usr=stage/'usr'
  run(usr/'bin/labtool48','version','--json')
  run(usr/'bin/labtool48','new-device-lib','validate',usr/'share/labtool48/NewDeviceLib','--json')
- # Strict project-only install surface. A single authored applet has exact provenance.
+ # Strict project-only install surface: authored applets and icon only.
  for p in stage.rglob('*'):
   if p.is_symlink():
    assert not Path(os.readlink(p)).is_absolute(),p
    continue
   if not p.is_file():continue
   rel=p.relative_to(stage).as_posix()
-  assert rel.startswith(('usr/bin/','usr/lib/','usr/include/labtool48/','usr/share/applications/','usr/share/labtool48/NewDeviceLib/')),rel
+  allowed=('usr/bin/','usr/lib/','usr/include/labtool48/',
+           'usr/share/applications/','usr/share/labtool48/NewDeviceLib/',
+           'usr/share/labtool48/identity/')
+  assert rel.startswith(allowed) or rel=='usr/share/icons/hicolor/scalable/apps/labtool48-uxp.svg',rel
   assert p.suffix.lower() not in ('.rez','.exe','.hex','.dll','.sys','.cab','.bit','.mcs','.jed','.svf','.xsvf'),rel
-  if p.suffix=='.bin':assert rel=='usr/share/labtool48/NewDeviceLib/applets/atmel-word-timeout-tail.bin',rel
+  if p.suffix=='.bin':
+   assert rel in ('usr/share/labtool48/NewDeviceLib/applets/atmel-word-timeout-tail.bin',
+                  'usr/share/labtool48/identity/identity48_applet.bin'),rel
  # Let Debian derive ABI requirements from all three ELF objects.
  (temp/'debian').mkdir();(temp/'debian/control').write_text('Source: lt48uxp\n\nPackage: lt48uxp\nArchitecture: any\nDescription: Independent programmer application\n')
  dep=subprocess.check_output(['dpkg-shlibdeps','-O','--ignore-missing-info','-l'+str(usr/'lib'),'-e'+str(usr/'bin/labtool48'),'-e'+str(usr/'bin/labtool48-gtk'),'-e'+str(usr/'lib/liblabtool48.so.0.1.0')],cwd=temp,text=True)

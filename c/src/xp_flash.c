@@ -64,6 +64,12 @@
 #include "../../NewDeviceLib/sources/intel-word/st_lock_write.h"
 #include "../../NewDeviceLib/sources/xp-byte/efst_dead_protection.h"
 static const uint32_t at17f_sector[]={0};
+/* AEC 14.40 D127: 16-Mbit Numonyx/ST M29W160EB TSOP48. The older
+ * Dataman D127 closure is a different 32-Mbit geometry. */
+static const uint32_t m29w160eb1440_sector[]={0};
+static const struct xp_closure m29w160eb1440_closure={
+    0x127,0x101,0x61,48,2097152,330,m29w160eb1440_sector,1
+};
 static const struct xp_closure at17f_closures[]={
  {176,76,68,20,524288,330,at17f_sector,1},
  {182,76,70,20,524288,330,at17f_sector,1},
@@ -101,6 +107,7 @@ struct lt48_xp_flash_resources {
     uint32_t capacity;
     uint16_t man,dev,nominal;
     const struct xp_closure *closure;
+    unsigned m29w160eb1440_read_only;
 };
 void lt48_xp_flash_close(lt48_xp_flash_resources *r) {
     if(!r)return;
@@ -152,6 +159,21 @@ static lt48_status xp_flash_open_impl(const lt48_installation *x,size_t device,l
         closure=c;
     }
     if(candidate==21){if(!tmp1962one_binding(&spec))return LT48_UNSUPPORTED;closure=&tmp1962one_closure;}
+    if(candidate==23){
+        if(spec.catalogue.device_class!=2031 ||
+           strcmp((const char *)spec.catalogue.device_name,"M29W160EB *48TS") ||
+           (strcmp(spec.catalogue.vendor,"Numonyx") &&
+            strcmp(spec.catalogue.vendor,"ST")) ||
+           spec.catalogue.manufacturer_id!=0x20 ||
+           spec.catalogue.device_id!=0x2249 ||
+           spec.catalogue.device_type!=0x127 ||
+           spec.element_bits!=16)return LT48_UNSUPPORTED;
+        const struct xp_closure *c=&m29w160eb1440_closure;
+        if(spec.definition_resource!=c->definition || spec.family_code!=c->family ||
+           spec.pinmap!=c->pinmap || spec.pin_count!=c->pins ||
+           spec.capacity_bytes!=c->capacity)return LT48_SAFETY_REJECTED;
+        closure=c;
+    }
     const struct p20_profile*p20=p20_find(spec.catalogue.device_class,spec.definition_resource);
     if(candidate==17){if(!p20||!p20_binding(&spec))return LT48_UNSUPPORTED;const struct xp_closure*c=&p20->base;if(spec.family_code!=c->family||spec.pinmap!=c->pinmap||spec.pin_count!=c->pins||spec.capacity_bytes!=c->capacity||spec.element_bits!=16)return LT48_SAFETY_REJECTED;closure=c;}
     const struct sh13_profile*sh13=sh13_find(spec.catalogue.device_class,spec.definition_resource);
@@ -363,13 +385,21 @@ static lt48_status xp_flash_open_impl(const lt48_installation *x,size_t device,l
     TRY(lt48_rez_open(path,&r->rez));TRY(lt48_rez_sha256(r->rez,digest));
     for(unsigned i=0;i<32;i++)snprintf(hex+2*i,3,"%02x",digest[i]);
     if(strcmp(hex,(candidate==19||candidate==20)?"9a9afa4870cdcd5cc9d431ad060311b1f6f0c8d653ec3e157c8aa888b8d66e36":intel?"55d48e0a8888665c93b12551e9ddb3307abe819d088f8e164ac1c623b7ad0d44":byte?"6f780f677ae8e3f57c49d951f45509baead7bbfd4b678488e73383fc7d841471":pagebyte?"4129e4261b9eeb7a4b7f4272d99b3e8d4ec45e41f9150a86baa57f909e8fc7ff":page?"b889a62b78b8d63028e47b3c4c008b86f245fa96322c4f73336a5f882f19fe28":(at17f||c3)?"77e939e536a8af7d76fa8d661927e7f1e712eb7b1441fe6e7c86ddbeefdb51ec":"98e1cfe07d11ae94d93a71b49e90197370df36694b5ac880523b6012efcbcbde")){status=LT48_SAFETY_REJECTED;goto fail;}
+    if(candidate==23){
+        unsigned char raw_digest[32];
+        TRY(lt48_hash_file_internal(path,raw_digest,NULL));
+        for(unsigned i=0;i<32;i++)snprintf(hex+2*i,3,"%02x",raw_digest[i]);
+        if(strcmp(hex,"50b21f3689f9b58d2be91a8876046a4532767526437304ad6293a31e11948f33")){
+            status=LT48_SAFETY_REJECTED;goto fail;
+        }
+    }
     r->shared=lv800?&lv800three_shape:candidate==21?&tmp1962one_shape:candidate==20?&lp->shape:candidate==19?&nxp->shape:candidate==18?&sh13->shape:candidate==17?&p20->shape:spec.catalogue.device_class==2031?xp_shared_word_find(spec.definition_resource):NULL;
     r->tmp1962one=candidate==21;r->parallel20=candidate==17;r->sharp13=candidate==18;r->nxp18=(candidate==19||candidate==20);r->lpc16=candidate==20;r->atmel64=candidate==16;r->paired_program=(unsigned)(paired||candidate==21);r->sanyo256=(unsigned)sanyo256;
     r->ice2=candidate==9;
     r->mux_bulk_status=candidate==7 && (spec.definition_resource==0x21 || spec.definition_resource==0x15 || spec.definition_resource==0x13 || spec.definition_resource==0x16 || spec.definition_resource==0x18);
     if(paired)r->shared=&xp_atmel7_shape;
     if(candidate==4)r->shared=&xp_st102_shape;
-    r->primary=candidate==21?&tmp1962one_primary:candidate==18?&sh13->primary:candidate==17?&p20->primary:spec.catalogue.device_class==2031?xp_primary_find(spec.definition_resource):NULL;
+    r->primary=candidate==23?NULL:candidate==21?&tmp1962one_primary:candidate==18?&sh13->primary:candidate==17?&p20->primary:spec.catalogue.device_class==2031?xp_primary_find(spec.definition_resource):NULL;
     if(candidate==12)for(size_t i=0;i<sizeof(xp_tail37_erase_maps)/sizeof(*xp_tail37_erase_maps);i++)
         if(spec.definition_resource==xp_tail37_erase_maps[i].definition)r->primary=&xp_tail37_erase_maps[i];
     r->as15=spec.catalogue.device_class==2031 && xp_atmel_sanyo15_batch(spec.definition_resource);
@@ -377,6 +407,7 @@ static lt48_status xp_flash_open_impl(const lt48_installation *x,size_t device,l
     r->legacy28f=intel && spec.definition_resource<=3;
     r->word=iw;r->intel=ib;r->byte=bw;r->element_bytes=(candidate==19||candidate==20||byte||intel||pagebyte)?1:2;r->page=pw;r->at17f=at17f;r->c3=c3;r->applet_count=0;r->nominal=closure->vcc;r->closure=closure;
     r->capacity=spec.capacity_bytes;r->man=spec.catalogue.manufacturer_id;r->dev=spec.catalogue.device_id;
+    r->m29w160eb1440_read_only=(candidate==23);
     if(candidate==13) {
         int bound=spec.definition_resource>=0x37 && spec.definition_resource<=0x39 && spec.catalogue.unknown6==0;
         for(size_t i=0;i<sizeof(xp_intel29_id_bindings)/sizeof(*xp_intel29_id_bindings);i++)
@@ -451,6 +482,15 @@ static lt48_status xp_flash_open_impl(const lt48_installation *x,size_t device,l
     }
     if(!page && r->applet_count!=(r->shared?r->shared->applets:ib?(candidate==9?4u:candidate==8?6u:r->legacy28f?7u:5u):bw?bw->applets:(at17f||c3)?5u:7u)){status=LT48_FORMAT_ERROR;goto fail;}
     for(unsigned i=0;i<r->applet_count;i++)if(!r->applet[i].data){status=LT48_FORMAT_ERROR;goto fail;}
+    /* The captured 14.40 owner stages the operation-table slots in this
+     * order, despite the family resource listing Verify before Program. */
+    if(candidate==23){
+        if(r->applet_count!=7 || r->addresses[4].wave!=21 ||
+           r->addresses[5].wave!=20){status=LT48_FORMAT_ERROR;goto fail;}
+        lt48_wave_code code=r->applet[4];r->applet[4]=r->applet[5];r->applet[5]=code;
+        lt48_applet_address address=r->addresses[4];
+        r->addresses[4]=r->addresses[5];r->addresses[5]=address;
+    }
     if(!r->wave[0]||(!r->wave[1]&&!r->atmel64&&!(candidate==17&&!r->wave[1]))||!r->wave[2]||!r->wave[3]||(!at17f&&!r->ice2&&!r->tmp1962one&&!(r->primary && spec.definition_resource>=0xdf && spec.definition_resource<=0xe8)&&!r->wave[4])||!r->wave[10]){status=LT48_FORMAT_ERROR;goto fail;}
     if(byte && xp_efst_dead_definition(spec.definition_resource) && (r->wave[6]||r->wave[11]||r->wave[12]||r->wave[13])){status=LT48_SAFETY_REJECTED;goto fail;}
     if(r->ice2 && !r->wave[14]){status=LT48_FORMAT_ERROR;goto fail;}
@@ -485,6 +525,10 @@ lt48_status lt48_xp_flash_open(const lt48_installation *x,size_t device,lt48_xp_
     if(x && sst_page_selected(x,device))return sst_page_open(x,device,out);
     lt48_device_spec spec;int candidate=0;
     if(x && lt48_installation_resolve_device(x,device,&spec)==LT48_OK) {
+        if(spec.catalogue.device_class==2031 && spec.catalogue.device_type==0x127 &&
+           !strcmp((const char *)spec.catalogue.device_name,"M29W160EB *48TS") &&
+           (!strcmp(spec.catalogue.vendor,"Numonyx") ||
+            !strcmp(spec.catalogue.vendor,"ST")))candidate=23;
         if(tmp1962one_member(&spec.catalogue)){if(!tmp1962one_binding(&spec))return LT48_SAFETY_REJECTED;candidate=21;}
         if(lpc16_find(spec.catalogue.device_class,spec.definition_resource)){if(!lpc16_admitted(spec.definition_resource))return LT48_UNSUPPORTED;candidate=20;}
         if(nxp18_find(spec.catalogue.device_class,spec.definition_resource)){if(!LT48_NXP18_ADMITTED)return LT48_UNSUPPORTED;candidate=19;}
@@ -554,6 +598,7 @@ lt48_status lt48_xp_ice2_open_private(const lt48_installation *x,size_t device,l
 lt48_status lt48_xp_flash_validate(const lt48_xp_flash_resources *r,lt48_operation_kind op,
     uint32_t start,size_t length,const unsigned char *image,size_t size) {
     if(!r||!length||start>=r->capacity||length>r->capacity-start)return LT48_SAFETY_REJECTED;
+    if(r->m29w160eb1440_read_only && op!=LT48_OPERATION_READ)return LT48_UNSUPPORTED;
     if((r->nxp18||r->nand15||r->tpi15)&&(start||length!=r->capacity))return LT48_SAFETY_REJECTED;
     if((r->otp11&&op>LT48_OPERATION_COMPARE)||(r->tpi15&&op>LT48_OPERATION_ERASE))return LT48_UNSUPPORTED;
     if(op<LT48_OPERATION_READ||op>((!lt48_xp_flash_secure_kind(r))?LT48_OPERATION_ERASE:LT48_OPERATION_SECURE))return LT48_UNSUPPORTED;

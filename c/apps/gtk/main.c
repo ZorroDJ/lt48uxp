@@ -23,7 +23,11 @@ extern unsigned lt48_addtab_spi_is_spiw6_internal(const lt48_addtab_spi_resource
 #include <gtk/gtk.h>
 #include <glib/gstdio.h>
 #include <errno.h>
+#include <grp.h>
+#include <pwd.h>
 #include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
 #include "../../../NewDeviceLib/drafts/pic-population/pic18_k80_ui.h"
 
 static unsigned gui_small_option_mask(const lt48_small_eprom_resources*r){if(lt48_small_eprom_is_sm2965four(r))return 0x7f7f;if(lt48_small_eprom_is_elan5(r))return 0xffff;if(lt48_small_eprom_is_syntek4(r))return 0x3f;if(lt48_small_eprom_is_scenix6(r))return 0xffff;unsigned h=lt48_small_eprom_hyundai13_option_mask(r);return h?h:lt48_small_eprom_st62_option_mask(r);}
@@ -438,6 +442,10 @@ typedef struct app_widgets {
     uint8_t selected_programmer_address;
     uint16_t selected_programmer_product_id;
     int has_selected_programmer;
+    char *selected_parallel_path;
+    unsigned selected_parallel_kind;
+    int parallel_ready;
+    int parallel_permission_warned;
     lt48_reader_identity reader_identity;
     uint8_t identity_bus;
     uint8_t identity_address;
@@ -458,6 +466,12 @@ typedef struct app_widgets {
     operation_options_snapshot options_snapshot;
     struct operation_prepare_task *prepared_operation;
 } app_widgets;
+
+enum parallel_kind {
+    PARALLEL_NONE = 0,
+    PARALLEL_CLASSIC_NIBBLE = 1,
+    PARALLEL_UXP_BIDIRECTIONAL = 2
+};
 
 typedef struct vector_editor {
     app_widgets *owner;
@@ -663,6 +677,18 @@ typedef struct programmer_init_result {
     lt48_reader_identity identity;
 } programmer_init_result;
 
+typedef struct parallel_probe_task {
+    char *path;
+    unsigned kind;
+} parallel_probe_task;
+
+typedef struct parallel_probe_result {
+    char *path;
+    unsigned kind;
+    lt48_status status;
+    lt48_reader_identity identity;
+} parallel_probe_result;
+
 typedef struct prepared_read {
     lt48_m37_resources *resources;
     lt48_protocol_plan *plan;
@@ -694,6 +720,19 @@ typedef struct read_task_result {
     uint32_t device_start;
     size_t size;
 } read_task_result;
+
+typedef struct parallel_read_task {
+    char *port;
+    char *installation;
+    char *output;
+    uint32_t timeout;
+    size_t device_index;
+    uint32_t read_start;
+    uint32_t device_capacity;
+    gboolean verified_recipe;
+    size_t read_size;
+    app_widgets *widgets;
+} parallel_read_task;
 
 typedef struct read_prepare_task {
     prepared_read request;
@@ -768,6 +807,7 @@ typedef struct operation_prepare_task {
 typedef struct operation_execute_task {
     operation_prepare_task *request;
     app_widgets *widgets;
+    char *parallel_path;
     char *contact_failure;
     unsigned contacts_checked;
     uint8_t bus;
@@ -994,6 +1034,9 @@ static const char *operation_availability_label(
 );
 static int gio_cancelled(void *context);
 static void execute_read(GtkButton *button, gpointer user_data);
+static void execute_read_finished(GObject *source_object,
+    GAsyncResult *result, gpointer user_data);
+static void read_task_result_free(gpointer data);
 static void prepare_read(GtkButton *button, gpointer user_data);
 static void execute_prepared_operation(app_widgets *widgets);
 static void plan_eprom_auto_id(GtkButton *button, gpointer user_data);
@@ -1077,6 +1120,41 @@ static lt48_operation_kind selected_operation_kind(app_widgets *widgets) {
         gtk_operation_kinds[selected] : (lt48_operation_kind)0;
 }
 
+static size_t parallel_read_size(app_widgets *widgets) {
+    lt48_device_spec spec;
+    lt48_m37_resources *resources = NULL;
+    if (widgets->selected_parallel_path == NULL ||
+        widgets->selected_parallel_kind != PARALLEL_CLASSIC_NIBBLE ||
+        !widgets->parallel_ready || widgets->installation == NULL ||
+        !widgets->has_selected_device ||
+        lt48_installation_resolve_device(widgets->installation,
+            widgets->selected_device_index, &spec) != LT48_OK ||
+        !spec.capacity_bytes) return 0u;
+    if (lt48_m37_resources_open(widgets->installation,
+            widgets->selected_device_index, &resources) != LT48_OK) return 0u;
+    lt48_m37_resources_close(resources);
+    return spec.capacity_bytes;
+}
+
+static gboolean parallel_read_gold_verified(app_widgets *widgets) {
+    lt48_device_spec spec;
+    if (!widgets->has_selected_device || widgets->installation == NULL ||
+        lt48_installation_resolve_device(widgets->installation,
+            widgets->selected_device_index, &spec) != LT48_OK) return FALSE;
+    return (spec.catalogue.device_class == 2001u &&
+        spec.catalogue.device_type == 0x4fu &&
+        spec.definition_resource == 0x4fu && spec.family_code == 0x3bu &&
+        spec.pinmap == 5u && spec.capacity_bytes == 16384u &&
+        !strcmp(spec.catalogue.vendor, "AMD") &&
+        !strcmp((const char *)spec.catalogue.device_name, "Am27128")) ||
+        (spec.catalogue.device_class == 2001u &&
+         spec.catalogue.device_type == 0x55u &&
+         spec.definition_resource == 0x55u && spec.family_code == 0x42u &&
+         spec.pinmap == 8u && spec.capacity_bytes == 65536u &&
+         !strcmp(spec.catalogue.vendor, "OKI") &&
+         !strcmp((const char *)spec.catalogue.device_name, "MSM27512AS"));
+}
+
 static void update_operation_controls(app_widgets *widgets) {
     lt48_operation_kind operation = selected_operation_kind(widgets);
     gboolean is_read = operation == LT48_OPERATION_READ;
@@ -1090,11 +1168,15 @@ static void update_operation_controls(app_widgets *widgets) {
     gboolean has_file_image = has_image && !use_buffer;
 
     gtk_widget_set_sensitive(widgets->read_output_entry, is_read);
-    gtk_widget_set_sensitive(widgets->read_bus_entry, is_read);
-    gtk_widget_set_sensitive(widgets->read_address_entry, is_read);
+    gtk_widget_set_sensitive(widgets->read_bus_entry,
+                             is_read && widgets->selected_parallel_path == NULL);
+    gtk_widget_set_sensitive(widgets->read_address_entry,
+                             is_read && widgets->selected_parallel_path == NULL);
     gtk_widget_set_sensitive(widgets->read_timeout_entry, TRUE);
-    gtk_widget_set_sensitive(widgets->execution_report_entry, TRUE);
-    gtk_widget_set_sensitive(widgets->read_confirmation_entry, is_read);
+    gtk_widget_set_sensitive(widgets->execution_report_entry,
+                              TRUE);
+    gtk_widget_set_sensitive(widgets->read_confirmation_entry,
+                             is_read && widgets->selected_parallel_path == NULL);
     gtk_widget_set_sensitive(widgets->verify_image_entry, has_file_image);
     gtk_widget_set_sensitive(widgets->verify_image_browse_button,
                              has_file_image);
@@ -1179,6 +1261,24 @@ static void operation_selection_changed(
             "Select a device");
         gtk_label_set_text(GTK_LABEL(widgets->read_preparation),
                            "Select a device, then choose the required operation");
+        return;
+    }
+    if (widgets->selected_parallel_path != NULL) {
+        gboolean read_qualified = operation == LT48_OPERATION_READ &&
+            parallel_read_size(widgets) != 0u;
+        gtk_button_set_label(GTK_BUTTON(widgets->operation_prepare_button),
+                             read_qualified ? "Read device" :
+                                              "Prepare operation");
+        gtk_label_set_text(GTK_LABEL(widgets->read_preparation),
+            read_qualified && parallel_read_gold_verified(widgets) ?
+            "Classic 2.20 parallel Read is gold-verified for this EPROM. "
+            "Use a new output filename." : read_qualified ?
+            "Source-bound Read plan available on classic parallel/nibble. "
+            "This device has not been gold-verified on the parallel link. "
+            "Select a range and a new output filename." :
+            "Source operations use the same plans as USB over the classic "
+            "parallel/nibble bridge; unsupported packet forms fail explicitly. "
+            "Use the source preflight for this operation.");
         return;
     }
     status = lt48_installation_operation_support_one(
@@ -1311,6 +1411,7 @@ static void refresh_operation_dropdown(app_widgets *widgets) {
     gboolean encryption_editor_available = FALSE;
     gboolean secure_available = FALSE;
     gboolean memory_protect_available = FALSE;
+    gboolean parallel_read_available = FALSE;
     if (widgets->operation_dropdown == NULL) return;
     selected = gtk_drop_down_get_selected(
         GTK_DROP_DOWN(widgets->operation_dropdown));
@@ -1318,6 +1419,7 @@ static void refresh_operation_dropdown(app_widgets *widgets) {
         status = lt48_installation_operation_support(
             widgets->installation, widgets->selected_device_index,
             support, G_N_ELEMENTS(support), &support_count);
+    parallel_read_available = parallel_read_size(widgets) != 0u;
     if (widgets->installation != NULL && widgets->has_selected_device) {
         lt48_property_document *document = NULL;
         lt48_device_spec spec;
@@ -1475,7 +1577,17 @@ static void refresh_operation_dropdown(app_widgets *widgets) {
          ++index) {
         char *label;
         gboolean enabled;
-        if (status == LT48_OK && index < support_count &&
+        if (widgets->selected_parallel_path != NULL)
+            label = g_strdup_printf("%s — %s", gtk_operation_labels[index],
+                index == 0u && parallel_read_available ?
+                    (parallel_read_gold_verified(widgets) ?
+                     "gold-verified parallel recipe" :
+                     "source-bound parallel Read") :
+                status == LT48_OK && index < support_count &&
+                support[index].operation == gtk_operation_kinds[index] &&
+                support[index].availability == LT48_OPERATION_EXECUTABLE ?
+                    "source operation via parallel" : "unavailable on parallel");
+        else if (status == LT48_OK && index < support_count &&
             support[index].operation == gtk_operation_kinds[index])
             label = g_strdup_printf(
                 "%s — %s", gtk_operation_labels[index],
@@ -1488,7 +1600,11 @@ static void refresh_operation_dropdown(app_widgets *widgets) {
         enabled = status == LT48_OK && index < support_count &&
             support[index].operation == gtk_operation_kinds[index] &&
             support[index].availability == LT48_OPERATION_EXECUTABLE;
-        if (gtk_operation_kinds[index] == LT48_OPERATION_CONFIGURATION)
+        if (widgets->selected_parallel_path != NULL)
+            enabled = widgets->parallel_ready &&
+                widgets->selected_parallel_kind == PARALLEL_CLASSIC_NIBBLE &&
+                ((index == 0u && parallel_read_available) || enabled);
+        else if (gtk_operation_kinds[index] == LT48_OPERATION_CONFIGURATION)
             enabled = configuration_editor_available;
         if (gtk_operation_kinds[index] == LT48_OPERATION_PROGRAM)
             mass_production_available = enabled;
@@ -1501,7 +1617,14 @@ static void refresh_operation_dropdown(app_widgets *widgets) {
             char *tooltip;
             gtk_widget_set_sensitive(
                 widgets->quick_operation_buttons[index], enabled);
-            if (gtk_operation_kinds[index] == LT48_OPERATION_CONFIGURATION &&
+            if (widgets->selected_parallel_path != NULL)
+                tooltip = g_strdup(index == 0u && enabled ?
+                    "Read the complete 27128 or 27512 on the classic "
+                    "parallel/nibble transport; all other chip operations "
+                    "require USB." :
+                    "The selected parallel transport does not qualify "
+                    "this chip operation. Select USB for other operations.");
+            else if (gtk_operation_kinds[index] == LT48_OPERATION_CONFIGURATION &&
                 configuration_editor_available)
                 tooltip = g_strdup(
                     "Edit the exact Configuration set selected by this "
@@ -4513,8 +4636,130 @@ static void clear_programmer_target(app_widgets *widgets) {
             GTK_LABEL(widgets->read_preparation),
             "No programmer detected; connect it and retry the operation. "
             "Discovery and initialization run automatically; manual "
-            "selection is under Options → Search Machine.");
+            "selection is under Options → Select LabTool48.");
 }
+
+static char *parallel_permission_instructions(const char *path) {
+    struct stat node;
+    const struct passwd *account = getpwuid(getuid());
+    const struct group *group;
+    const char *name = account == NULL ? "YOUR_USER" : account->pw_name;
+    char *quoted_user = g_shell_quote(name);
+    char *quoted_group;
+    char *message;
+    if (g_stat(path, &node) != 0) {
+        message = g_strdup_printf("Permissions Problem in parallel port: %s\n"
+            "The device node disappeared. Reconnect the controller and Recheck.",
+            path);
+        g_free(quoted_user);
+        return message;
+    }
+    group = getgrgid(node.st_gid);
+    quoted_group = g_shell_quote(group == NULL ? "lp" : group->gr_name);
+    if ((node.st_mode & (S_IRGRP | S_IWGRP)) == (S_IRGRP | S_IWGRP) &&
+        group != NULL) {
+        message = g_strdup_printf(
+            "Permissions Problem in parallel port: %s\n\n"
+            "The port exists but %s cannot read and write it. Permanent fix:\n"
+            "sudo usermod -aG %s %s\n\n"
+            "Log out completely and log back in; then select Recheck.\n"
+            "Verify with: id -nG && ls -l %s",
+            path, name, quoted_group, quoted_user, path);
+    } else {
+        message = g_strdup_printf(
+            "Permissions Problem in parallel port: %s\n\n"
+            "Ask an administrator to give ppdev to the lp group permanently:\n"
+            "sudo usermod -aG lp %s\n"
+            "printf 'SUBSYSTEM==\"ppdev\", KERNEL==\"parport[0-9]*\", "
+            "GROUP=\"lp\", MODE=\"0660\"\\n' | "
+            "sudo tee /etc/udev/rules.d/70-labtool48-parport.rules\n"
+            "sudo udevadm control --reload-rules\n"
+            "sudo udevadm trigger --subsystem-match=ppdev\n\n"
+            "Log out completely and log back in; then select Recheck.",
+            path, quoted_user);
+    }
+    g_free(quoted_group);
+    g_free(quoted_user);
+    return message;
+}
+
+static void parallel_permission_dialog(app_widgets *widgets, const char *path) {
+    char *message = parallel_permission_instructions(path);
+    GtkWidget *window = gtk_window_new();
+    GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 12);
+    GtkWidget *label = gtk_label_new(message);
+    GtkWidget *close = gtk_button_new_with_label("Close");
+    gtk_window_set_title(GTK_WINDOW(window),
+                         "Permissions Problem in parallel port");
+    gtk_window_set_transient_for(GTK_WINDOW(window), widgets->window);
+    gtk_window_set_destroy_with_parent(GTK_WINDOW(window), TRUE);
+    gtk_window_set_modal(GTK_WINDOW(window), TRUE);
+    gtk_window_set_default_size(GTK_WINDOW(window), 690, 320);
+    gtk_widget_set_margin_top(box, 16);
+    gtk_widget_set_margin_bottom(box, 16);
+    gtk_widget_set_margin_start(box, 16);
+    gtk_widget_set_margin_end(box, 16);
+    gtk_label_set_xalign(GTK_LABEL(label), 0.0f);
+    gtk_label_set_wrap(GTK_LABEL(label), TRUE);
+    gtk_label_set_selectable(GTK_LABEL(label), TRUE);
+    gtk_widget_set_halign(close, GTK_ALIGN_END);
+    gtk_box_append(GTK_BOX(box), label);
+    gtk_box_append(GTK_BOX(box), close);
+    gtk_window_set_child(GTK_WINDOW(window), box);
+    g_signal_connect_swapped(close, "clicked", G_CALLBACK(gtk_window_close),
+                             window);
+    gtk_window_present(GTK_WINDOW(window));
+    g_free(message);
+}
+
+static gint parallel_path_compare(gconstpointer a, gconstpointer b) {
+    return g_strcmp0(*(char *const *)a, *(char *const *)b);
+}
+
+static GPtrArray *parallel_port_paths(void) {
+    GPtrArray *paths = g_ptr_array_new_with_free_func(g_free);
+    GDir *directory = g_dir_open("/dev", 0, NULL);
+    const char *entry;
+    if (directory == NULL) return paths;
+    while ((entry = g_dir_read_name(directory)) != NULL) {
+        const char *suffix;
+        char *path;
+        struct stat node;
+        if (!g_str_has_prefix(entry, "parport")) continue;
+        suffix = entry + strlen("parport");
+        if (*suffix == '\0') continue;
+        for (const char *digit = suffix; *digit != '\0'; ++digit) {
+            if (!g_ascii_isdigit(*digit)) { suffix = NULL; break; }
+        }
+        if (suffix == NULL) continue;
+        path = g_build_filename("/dev", entry, NULL);
+        if (g_stat(path, &node) == 0 && S_ISCHR(node.st_mode))
+            g_ptr_array_add(paths, path);
+        else g_free(path);
+    }
+    g_dir_close(directory);
+    g_ptr_array_sort(paths, parallel_path_compare);
+    return paths;
+}
+
+static GtkWidget *parallel_port_row(const char *path, unsigned kind,
+                                    int permitted) {
+    GtkWidget *row = gtk_list_box_row_new();
+    char *text = g_strdup_printf("%s  —  %s%s", path,
+        kind == PARALLEL_CLASSIC_NIBBLE ?
+            "classic LabTool-48 (nibble)" :
+            "XP/UXP (bidirectional; identification only)",
+        permitted ? "" : "  —  permissions problem");
+    gtk_list_box_row_set_child(GTK_LIST_BOX_ROW(row), left_label(text));
+    g_object_set_data_full(G_OBJECT(row), "labtool48-parallel-path",
+                           g_strdup(path), g_free);
+    g_object_set_data(G_OBJECT(row), "labtool48-parallel-kind",
+                      GUINT_TO_POINTER(kind));
+    g_free(text);
+    return row;
+}
+
+static void parallel_probe_start(app_widgets *widgets);
 
 static void programmer_selected(
     GtkListBox *box, GtkListBoxRow *row, gpointer user_data
@@ -4524,6 +4769,42 @@ static void programmer_selected(
     uint16_t product_id;
     (void)box;
     if (row == NULL) return;
+    const char *parallel_path = g_object_get_data(
+        G_OBJECT(row), "labtool48-parallel-path");
+    if (parallel_path != NULL) {
+        unsigned kind = GPOINTER_TO_UINT(g_object_get_data(
+            G_OBJECT(row), "labtool48-parallel-kind"));
+        if (g_strcmp0(widgets->selected_parallel_path, parallel_path) != 0 ||
+            widgets->selected_parallel_kind != kind ||
+            widgets->has_selected_programmer)
+            invalidate_operation_preparation(widgets, 0);
+        g_clear_pointer(&widgets->selected_parallel_path, g_free);
+        widgets->selected_parallel_path = g_strdup(parallel_path);
+        widgets->selected_parallel_kind = kind;
+        widgets->parallel_ready = 0;
+        clear_programmer_target(widgets);
+        refresh_operation_dropdown(widgets);
+        update_operation_controls(widgets);
+        if (g_access(parallel_path, R_OK | W_OK) != 0) {
+            char *message = parallel_permission_instructions(parallel_path);
+            gtk_label_set_text(GTK_LABEL(widgets->machine_status), message);
+            if (widgets->selected_programmer_status != NULL)
+                gtk_label_set_text(GTK_LABEL(widgets->selected_programmer_status),
+                                   "Parallel port: permissions problem");
+            gtk_label_set_text(GTK_LABEL(widgets->footer_programmer),
+                               "Parallel port: permissions problem");
+            g_free(message);
+            parallel_permission_dialog(widgets, parallel_path);
+        } else parallel_probe_start(widgets);
+        return;
+    }
+    if (widgets->selected_parallel_path != NULL)
+        invalidate_operation_preparation(widgets, 0);
+    g_clear_pointer(&widgets->selected_parallel_path, g_free);
+    widgets->selected_parallel_kind = PARALLEL_NONE;
+    widgets->parallel_ready = 0;
+    refresh_operation_dropdown(widgets);
+    update_operation_controls(widgets);
     packed = GPOINTER_TO_UINT(g_object_get_data(
         G_OBJECT(row), "labtool48-programmer-target"
     ));
@@ -4618,6 +4899,14 @@ static void programmer_init_finished(
                            "Transport readiness did not return a result");
         return;
     }
+    if (!widgets->has_selected_programmer ||
+        widgets->selected_programmer_bus != result->bus ||
+        widgets->selected_programmer_address != result->address) {
+        g_free(result);
+        if (widgets->selected_parallel_path != NULL)
+            parallel_probe_start(widgets);
+        return;
+    }
     if (result->identity_status == LT48_OK &&
         widgets->has_selected_programmer &&
         widgets->selected_programmer_bus == result->bus &&
@@ -4627,7 +4916,7 @@ static void programmer_init_finished(
         widgets->identity_address = widgets->selected_programmer_address;
         widgets->has_reader_identity = 1;
     }
-    if (result->status == LT48_OK) {
+    if (result->status == LT48_OK && result->identity_status == LT48_OK) {
         int pending = widgets->pending_hardware_action;
         widgets->pending_hardware_action = PENDING_HARDWARE_NONE;
         widgets->programmer_ready = 1;
@@ -4659,7 +4948,9 @@ static void programmer_init_finished(
         return;
     } else if (widgets->selected_programmer_product_id ==
                    LT48_USB_PRODUCT_ID_COLD &&
-               !widgets->automatic_fx2_attempted) {
+               !widgets->automatic_fx2_attempted &&
+               result->status != LT48_BUSY &&
+               result->status != LT48_PERMISSION_DENIED) {
         g_free(result);
         fx2_start_automatic(widgets);
         return;
@@ -4668,7 +4959,22 @@ static void programmer_init_finished(
             widgets->pending_hardware_action != PENDING_HARDWARE_NONE;
         widgets->pending_hardware_action = PENDING_HARDWARE_NONE;
         widgets->programmer_ready = 0;
-        if (result->identity_status == LT48_OK) {
+        if (result->status == LT48_BUSY) {
+            message = g_strdup_printf(
+                "USB %u:%u detected but busy. Close the other LabTool "
+                "application and select Recheck.", result->bus,
+                result->address);
+        } else if (result->status == LT48_PERMISSION_DENIED) {
+            message = g_strdup_printf(
+                "USB %u:%u detected but access denied: %s",
+                result->bus, result->address,
+                lt48_status_string(result->status));
+        } else if (result->status == LT48_OK) {
+            message = g_strdup_printf(
+                "USB %u:%u transport ready, but reader identity failed: %s. "
+                "Select Recheck to retry.", result->bus, result->address,
+                lt48_status_string(result->identity_status));
+        } else if (result->identity_status == LT48_OK) {
             char *identity = programmer_identity_text(result);
             message = g_strdup_printf("%s — initialization failed: %s",
                 identity, lt48_status_string(result->status));
@@ -4721,6 +5027,116 @@ static void programmer_initialize(GtkButton *button, gpointer user_data) {
     gtk_label_set_text(GTK_LABEL(widgets->programmer_status),
         "Claiming the exact interface and checking transport readiness…");
     g_task_run_in_thread(task, programmer_init_worker);
+    g_object_unref(task);
+}
+
+static void parallel_probe_task_free(gpointer data) {
+    parallel_probe_task *request = data;
+    if (request == NULL) return;
+    g_free(request->path);
+    g_free(request);
+}
+
+static void parallel_probe_result_free(gpointer data) {
+    parallel_probe_result *result = data;
+    if (result == NULL) return;
+    g_free(result->path);
+    g_free(result);
+}
+
+static void parallel_probe_worker(GTask *task, gpointer source_object,
+                                  gpointer task_data, GCancellable *cancel) {
+    parallel_probe_task *request = task_data;
+    parallel_probe_result *result = g_new0(parallel_probe_result, 1);
+    lt48_parallel_port *port = NULL;
+    (void)source_object;
+    (void)cancel;
+    result->path = g_strdup(request->path);
+    result->kind = request->kind;
+    result->status = lt48_parallel_open(request->path, &port);
+    if (result->status == LT48_OK)
+        result->status = lt48_parallel_probe_with_flags(port, 1500u,
+            request->kind == PARALLEL_CLASSIC_NIBBLE ?
+                LT48_PARALLEL_PROBE_STATUS_NIBBLE : 0u,
+            &result->identity);
+    lt48_parallel_close(port);
+    g_task_return_pointer(task, result, parallel_probe_result_free);
+}
+
+static void parallel_probe_finished(GObject *source, GAsyncResult *async_result,
+                                    gpointer user_data) {
+    app_widgets *widgets = user_data;
+    parallel_probe_result *result = g_task_propagate_pointer(
+        G_TASK(async_result), NULL);
+    char *message;
+    (void)source;
+    widgets->programmer_initializing = 0;
+    if (result == NULL) return;
+    if (g_strcmp0(widgets->selected_parallel_path, result->path) != 0 ||
+        widgets->selected_parallel_kind != result->kind) {
+        parallel_probe_result_free(result);
+        if (widgets->selected_parallel_path != NULL)
+            parallel_probe_start(widgets);
+        else if (widgets->has_selected_programmer)
+            programmer_initialize(NULL, widgets);
+        return;
+    }
+    widgets->parallel_ready = result->status == LT48_OK &&
+        result->kind == PARALLEL_CLASSIC_NIBBLE &&
+        !strcmp(result->identity.model, "LabTool-48") &&
+        !strcmp(result->identity.firmware_version, "2.20");
+    if (result->status != LT48_OK)
+        message = g_strdup_printf("%s %s probe: %s. Select Recheck to retry.",
+            result->path,
+            result->kind == PARALLEL_CLASSIC_NIBBLE ? "nibble" : "bidirectional",
+            lt48_status_string(result->status));
+    else if (widgets->parallel_ready)
+        message = g_strdup_printf(
+            "%s firmware %s via %s (nibble; shared source plans, 27128/27512 Read gold-verified)",
+            result->identity.model, result->identity.firmware_version,
+            result->path);
+    else
+        message = g_strdup_printf(
+            "%s firmware %s via %s (%s; chip operations not qualified)",
+            result->identity.model, result->identity.firmware_version,
+            result->path,
+            result->kind == PARALLEL_CLASSIC_NIBBLE ? "nibble" :
+                                                   "bidirectional");
+    gtk_label_set_text(GTK_LABEL(widgets->machine_status), message);
+    gtk_label_set_text(GTK_LABEL(widgets->programmer_status), message);
+    if (widgets->selected_programmer_status != NULL)
+        gtk_label_set_text(GTK_LABEL(widgets->selected_programmer_status), message);
+    gtk_label_set_text(GTK_LABEL(widgets->footer_programmer), message);
+    if (widgets->read_preparation != NULL)
+        gtk_label_set_text(GTK_LABEL(widgets->read_preparation), message);
+    refresh_operation_dropdown(widgets);
+    update_operation_controls(widgets);
+    g_free(message);
+    parallel_probe_result_free(result);
+}
+
+static void parallel_probe_start(app_widgets *widgets) {
+    parallel_probe_task *request;
+    GTask *task;
+    char *message;
+    if (widgets->selected_parallel_path == NULL ||
+        widgets->programmer_initializing) return;
+    request = g_new0(parallel_probe_task, 1);
+    request->path = g_strdup(widgets->selected_parallel_path);
+    request->kind = widgets->selected_parallel_kind;
+    task = tracked_task_new(widgets, NULL, parallel_probe_finished);
+    g_task_set_task_data(task, request, parallel_probe_task_free);
+    widgets->programmer_initializing = 1;
+    widgets->parallel_ready = 0;
+    message = g_strdup_printf("Probing %s (%s)…", request->path,
+        request->kind == PARALLEL_CLASSIC_NIBBLE ? "classic nibble" :
+                                                  "XP/UXP bidirectional");
+    gtk_label_set_text(GTK_LABEL(widgets->machine_status), message);
+    if (widgets->selected_programmer_status != NULL)
+        gtk_label_set_text(GTK_LABEL(widgets->selected_programmer_status), message);
+    gtk_label_set_text(GTK_LABEL(widgets->footer_programmer), message);
+    g_free(message);
+    g_task_run_in_thread(task, parallel_probe_worker);
     g_object_unref(task);
 }
 
@@ -4977,6 +5393,8 @@ static void refresh_programmers(GtkButton *button, gpointer user_data) {
     lt48_programmer_info *items = NULL;
     GtkListBoxRow *target_row = NULL;
     GtkListBoxRow *machine_target_row = NULL;
+    GtkListBoxRow *parallel_target_row = NULL;
+    GPtrArray *ports = parallel_port_paths();
     lt48_status status;
     size_t count = 0;
     (void)button;
@@ -4990,7 +5408,7 @@ static void refresh_programmers(GtkButton *button, gpointer user_data) {
         items = g_new0(lt48_programmer_info, count);
         status = lt48_programmer_list(context, items, count, &count);
     }
-    if (status != LT48_OK) {
+    if (status != LT48_OK && ports->len == 0u) {
         if (widgets->pending_hardware_action == PENDING_HARDWARE_AUTO_ID) {
             gtk_label_set_text(GTK_LABEL(widgets->device_status),
                                "Programmer probe failed");
@@ -5009,7 +5427,7 @@ static void refresh_programmers(GtkButton *button, gpointer user_data) {
         if (widgets->machine_status != NULL)
             gtk_label_set_text(GTK_LABEL(widgets->machine_status),
                                lt48_status_string(status));
-    } else if (count == 0) {
+    } else if (count == 0 && ports->len == 0u) {
         if (widgets->pending_hardware_action == PENDING_HARDWARE_AUTO_ID) {
             gtk_label_set_text(GTK_LABEL(widgets->device_status),
                                "No supported programmer is online");
@@ -5031,12 +5449,14 @@ static void refresh_programmers(GtkButton *button, gpointer user_data) {
     } else {
         char status_text[128];
         g_snprintf(status_text, sizeof(status_text),
-                   "%zu programmer%s found (descriptor-only; USB not opened)",
-                   count, count == 1 ? "" : "s");
+                   "%zu USB programmer%s, %u parallel port%s found. "
+                   "Select a machine or Recheck.",
+                   count, count == 1 ? "" : "s",
+                   ports->len, ports->len == 1u ? "" : "s");
         gtk_label_set_text(GTK_LABEL(widgets->programmer_status), status_text);
         if (widgets->machine_status != NULL)
             gtk_label_set_text(GTK_LABEL(widgets->machine_status), status_text);
-        for (size_t index = 0; index < count; ++index) {
+        for (size_t index = 0; status == LT48_OK && index < count; ++index) {
             GtkWidget *row = programmer_list_row(&items[index]);
             GtkWidget *machine_row = widgets->machine_list == NULL ? NULL :
                 programmer_list_row(&items[index]);
@@ -5044,28 +5464,58 @@ static void refresh_programmers(GtkButton *button, gpointer user_data) {
             if (machine_row != NULL)
                 gtk_list_box_append(
                     GTK_LIST_BOX(widgets->machine_list), machine_row);
-            if (count == 1u ||
-                (widgets->has_selected_programmer &&
-                 widgets->selected_programmer_bus == items[index].bus_number &&
-                 widgets->selected_programmer_address ==
-                    items[index].device_address))
+            if ((count == 1u && ports->len == 0u &&
+                 widgets->selected_parallel_path == NULL) ||
+                (widgets->selected_parallel_path == NULL &&
+                 widgets->has_selected_programmer &&
+                  widgets->selected_programmer_bus == items[index].bus_number &&
+                  widgets->selected_programmer_address ==
+                     items[index].device_address))
                 target_row = GTK_LIST_BOX_ROW(row);
             if (target_row == GTK_LIST_BOX_ROW(row) && machine_row != NULL)
                 machine_target_row = GTK_LIST_BOX_ROW(machine_row);
         }
-        if (target_row != NULL)
-            gtk_list_box_select_row(
-                GTK_LIST_BOX(widgets->programmer_list), target_row);
-        if (machine_target_row != NULL)
-            gtk_list_box_select_row(
-                GTK_LIST_BOX(widgets->machine_list), machine_target_row);
-        else
+        for (guint index = 0u; index < ports->len; ++index) {
+            const char *path = g_ptr_array_index(ports, index);
+            int permitted = g_access(path, R_OK | W_OK) == 0;
+            if (!permitted && !widgets->parallel_permission_warned) {
+                widgets->parallel_permission_warned = 1;
+                parallel_permission_dialog(widgets, path);
+            }
+            if (widgets->machine_list == NULL) continue;
+            for (unsigned kind = PARALLEL_CLASSIC_NIBBLE;
+                 kind <= PARALLEL_UXP_BIDIRECTIONAL; ++kind) {
+                GtkWidget *row = parallel_port_row(path, kind, permitted);
+                gtk_list_box_append(GTK_LIST_BOX(widgets->machine_list), row);
+                if (widgets->selected_parallel_kind == kind &&
+                    g_strcmp0(widgets->selected_parallel_path, path) == 0)
+                    parallel_target_row = GTK_LIST_BOX_ROW(row);
+            }
+        }
+        if (parallel_target_row != NULL)
+            gtk_list_box_select_row(GTK_LIST_BOX(widgets->machine_list),
+                                    parallel_target_row);
+        else if (machine_target_row != NULL) {
+            gtk_list_box_select_row(GTK_LIST_BOX(widgets->programmer_list),
+                                    target_row);
+            gtk_list_box_select_row(GTK_LIST_BOX(widgets->machine_list),
+                                    machine_target_row);
+            if (!widgets->programmer_initializing)
+                programmer_initialize(NULL, widgets);
+        } else {
             clear_programmer_target(widgets);
-        if (target_row != NULL && !widgets->programmer_initializing)
-            programmer_initialize(NULL, widgets);
+            g_clear_pointer(&widgets->selected_parallel_path, g_free);
+            widgets->selected_parallel_kind = PARALLEL_NONE;
+            widgets->parallel_ready = 0;
+            if (ports->len != 0u && widgets->machine_status != NULL)
+                gtk_label_set_text(GTK_LABEL(widgets->machine_status),
+                    "Parallel port detected. Select classic nibble or "
+                    "XP/UXP bidirectional, then Recheck.");
+        }
     }
     g_free(items);
     lt48_context_destroy(context);
+    g_ptr_array_unref(ports);
 }
 
 static void catalogue_task_free(gpointer data) {
@@ -7296,6 +7746,7 @@ static void operation_execute_task_free(gpointer data) {
     if (task == NULL) return;
     operation_prepare_task_free(task->request);
     g_free(task->contact_failure);
+    g_free(task->parallel_path);
     g_free(task);
 }
 
@@ -9225,6 +9676,183 @@ static void start_operation_preparation(
     g_object_unref(task);
 }
 
+static void parallel_read_task_free(gpointer data) {
+    parallel_read_task *request = data;
+    if (request == NULL) return;
+    g_free(request->port);
+    g_free(request->installation);
+    g_free(request->output);
+    g_free(request);
+}
+
+static void parallel_read_worker(GTask *task, gpointer source_object,
+                                 gpointer task_data, GCancellable *cancellable) {
+    parallel_read_task *request = task_data;
+    read_task_result *outcome = g_new0(read_task_result, 1);
+    lt48_installation *installation = NULL;
+    lt48_parallel_port *port = NULL;
+    unsigned char *image = NULL, digest[LT48_SHA256_SIZE];
+    lt48_m37_snapshot_read_execution_result execution = {0};
+    lt48_buffer *retained = NULL;
+    GFile *file = NULL;
+    GFileOutputStream *stream = NULL;
+    GError *error = NULL;
+    lt48_status status;
+    (void)source_object;
+    image = g_malloc(request->read_size);
+    status = g_cancellable_is_cancelled(cancellable) ? LT48_CANCELLED :
+             lt48_installation_open(request->installation, &installation);
+    if (status == LT48_OK) status = lt48_parallel_open(request->port, &port);
+    if (status == LT48_OK && g_cancellable_is_cancelled(cancellable))
+        status = LT48_CANCELLED;
+    if (status == LT48_OK && request->verified_recipe &&
+        request->read_start == 0u &&
+        request->read_size == request->device_capacity)
+        status = request->read_size == 65536u ?
+            lt48_parallel_read_27512(port, installation, request->timeout,
+                                     image, request->read_size, &execution) :
+            lt48_parallel_read_27128(port, installation, request->timeout,
+                                     image, request->read_size, &execution);
+    else if (status == LT48_OK)
+        status = lt48_parallel_read_device(port, installation,
+            request->device_index, request->read_start,
+            (uint32_t)request->read_size, request->timeout,
+            image, request->read_size, &execution);
+    lt48_parallel_close(port);
+    lt48_installation_close(installation);
+    if (status == LT48_OK)
+        status = lt48_buffer_create(request->read_size, 0u, &retained);
+    if (status == LT48_OK)
+        status = lt48_buffer_write(retained, 0u, image, request->read_size);
+    if (status == LT48_OK) {
+        file = g_file_new_for_path(request->output);
+        stream = g_file_create(file, G_FILE_CREATE_NONE, NULL, &error);
+        if (stream == NULL || !g_output_stream_write_all(
+            G_OUTPUT_STREAM(stream), image, request->read_size, NULL, NULL, &error) ||
+            !g_output_stream_close(G_OUTPUT_STREAM(stream), NULL, &error)) {
+            status = LT48_FILE_ERROR;
+            if (stream != NULL) {
+                (void)g_output_stream_close(G_OUTPUT_STREAM(stream), NULL, NULL);
+                (void)g_file_delete(file, NULL, NULL);
+            }
+        }
+    }
+    if (status == LT48_OK) {
+        char hex[LT48_SHA256_SIZE * 2u + 1u];
+        lt48_sha256(image, request->read_size, digest);
+        digest_hex(digest, sizeof(digest), hex);
+        outcome->message = g_strdup_printf(
+            "PARALLEL READ COMPLETE — %zu bytes saved to %s\n"
+            "LabTool-48 2.20 nibble; %s; "
+            "SHA-256 %s\nPower-off, idle FPGA and monitor recheck passed. "
+            "Catalogue ID is not proof of chip identity.",
+            request->read_size, request->output,
+            request->verified_recipe && request->read_start == 0u &&
+            request->read_size == request->device_capacity ?
+            "gold-verified EPROM recipe" :
+            "source-bound recipe (device not gold-verified on parallel)",
+            hex);
+    } else if (error != NULL)
+        outcome->message = g_strdup_printf(
+            "Parallel READ failed: %s (%s). Check the output path; "
+            "captured data remains in the resident buffer if available.",
+            lt48_status_string(status), error->message);
+    else if (execution.finalization_phase_count == 0u)
+        outcome->message = g_strdup_printf(
+        "Parallel READ failed: %s (source plan not started or cleanup unreported)",
+        lt48_status_string(status));
+    else outcome->message = g_strdup_printf(
+        "Parallel READ failed: %s (operation %s, finalization %s)",
+        lt48_status_string(status),
+        lt48_status_string(execution.operation_status),
+        lt48_status_string(execution.finalization_status));
+    outcome->status = status;
+    outcome->buffer = retained;
+    outcome->device_capacity = request->device_capacity;
+    outcome->device_start = request->read_start;
+    outcome->size = retained == NULL ? 0u : request->read_size;
+    g_clear_error(&error);
+    g_clear_object(&stream);
+    g_clear_object(&file);
+    g_free(image);
+    g_task_return_pointer(task, outcome, read_task_result_free);
+}
+
+static void start_parallel_read(app_widgets *widgets) {
+    uint32_t start, length, timeout;
+    size_t bytes = parallel_read_size(widgets);
+    const char *output;
+    parallel_read_task *request;
+    GTask *task;
+    if (!widgets->parallel_ready || widgets->selected_parallel_kind !=
+        PARALLEL_CLASSIC_NIBBLE) {
+        gtk_label_set_text(GTK_LABEL(widgets->read_preparation),
+            "Parallel programmer is not ready. Use Options → Select "
+            "LabTool48 and Recheck. XP/UXP bidirectional chip operations "
+            "are not yet qualified.");
+        return;
+    }
+    if (bytes == 0u) {
+        gtk_label_set_text(GTK_LABEL(widgets->read_preparation),
+            "Parallel Read unavailable: this device has no source-bound "
+            "M37 resources. Use USB for this device.");
+        return;
+    }
+    output = gtk_editable_get_text(GTK_EDITABLE(widgets->read_output_entry));
+    if (!entry_u32(widgets->read_start_entry, UINT32_MAX, &start) ||
+        !entry_u32(widgets->read_length_entry, UINT32_MAX, &length) ||
+        !entry_u32(widgets->read_timeout_entry, UINT32_MAX, &timeout) ||
+        start >= bytes || !length || (uint64_t)start + length > bytes ||
+        length > 16u * 1024u * 1024u || timeout == 0u ||
+        timeout > 60000u || output == NULL || output[0] == '\0') {
+        gtk_label_set_text(GTK_LABEL(widgets->read_preparation),
+            "Parallel Read requires a nonempty range inside the device "
+            "(up to 16 MiB per request), a new output path and a timeout "
+            "from 1 to 60000 ms.");
+        return;
+    }
+    if (g_file_test(output, G_FILE_TEST_EXISTS)) {
+        gtk_label_set_text(GTK_LABEL(widgets->read_preparation),
+            "Output exists: choose a NEW filename. Parallel Read never "
+            "overwrites an existing file.");
+        return;
+    }
+    if (widgets->read_cancellable != NULL) return;
+    request = g_new0(parallel_read_task, 1);
+    request->port = g_strdup(widgets->selected_parallel_path);
+    request->installation = g_strdup(
+        lt48_installation_path(widgets->installation));
+    request->output = g_strdup(output);
+    request->timeout = timeout;
+    request->read_size = length;
+    request->read_start = start;
+    request->device_capacity = (uint32_t)bytes;
+    request->device_index = widgets->selected_device_index;
+    request->verified_recipe = parallel_read_gold_verified(widgets);
+    request->widgets = widgets;
+    widgets->read_cancellable = g_cancellable_new();
+    g_application_hold(G_APPLICATION(
+        gtk_window_get_application(widgets->window)));
+    task = tracked_task_new(widgets, widgets->read_cancellable,
+                            execute_read_finished);
+    g_task_set_task_data(task, request, parallel_read_task_free);
+    g_task_set_return_on_cancel(task, FALSE);
+    g_task_set_check_cancellable(task, FALSE);
+    gtk_widget_set_sensitive(widgets->read_execute_button, FALSE);
+    gtk_widget_set_sensitive(widgets->operation_prepare_button, FALSE);
+    gtk_widget_set_sensitive(widgets->read_cancel_button, FALSE);
+    gtk_label_set_text(GTK_LABEL(widgets->read_preparation),
+        "Reading device over classic LTKP1 nibble; source cleanup and "
+        "monitor recheck are mandatory. No mid-read cancellation.");
+    operation_progress_present(widgets, "Parallel device Read",
+        "Reading device; operation finishes with powered cleanup, "
+        "FPGA idle and monitor recheck.");
+    if (widgets->operation_progress_cancel != NULL)
+        gtk_widget_set_sensitive(widgets->operation_progress_cancel, FALSE);
+    g_task_run_in_thread(task, parallel_read_worker);
+    g_object_unref(task);
+}
+
 static void prepare_read(GtkButton *button, gpointer user_data) {
     app_widgets *widgets = user_data;
     char *message;
@@ -9232,6 +9860,12 @@ static void prepare_read(GtkButton *button, gpointer user_data) {
     const char *output;
     lt48_status status;
     lt48_operation_kind operation = selected_operation_kind(widgets);
+    if (widgets->selected_parallel_path != NULL &&
+        operation == LT48_OPERATION_READ && parallel_read_size(widgets) != 0u) {
+        (void)button;
+        start_parallel_read(widgets);
+        return;
+    }
     if((operation==LT48_OPERATION_SECURE || operation==LT48_OPERATION_CONFIGURATION) && widgets->installation && widgets->has_selected_device && !strcmp(lt48_installation_complete_operation_profile(widgets->installation,widgets->selected_device_index),"endurance-nine-operation")){endurance_editor_open(widgets,operation);return;}
     if((operation==LT48_OPERATION_SECURE || operation==LT48_OPERATION_CONFIGURATION) && widgets->installation && widgets->has_selected_device && ((!strcmp(lt48_installation_complete_operation_profile(widgets->installation,widgets->selected_device_index),"spd-nine-operation") || !strcmp(lt48_installation_complete_operation_profile(widgets->installation,widgets->selected_device_index),"at17-compact-eight-operation")) || !strcmp(lt48_installation_complete_operation_profile(widgets->installation,widgets->selected_device_index),"page-i2c-nine-operation") || !strcmp(lt48_installation_complete_operation_profile(widgets->installation,widgets->selected_device_index),"at17n-eight-operation"))){spd_editor_open(widgets,operation);return;}
     if((operation==LT48_OPERATION_SECURE || operation==LT48_OPERATION_CONFIGURATION) && widgets->installation && widgets->has_selected_device && !strcmp(lt48_installation_complete_operation_profile(widgets->installation,widgets->selected_device_index),"idlock-nine-operation")){idlock_editor_open(widgets,operation);return;}
@@ -9987,6 +10621,21 @@ static lt48_status operation_contact_initialize(operation_execute_task *work,
         lt48_status_string(checked.cleanup_status),checked.cleanup_completed?" (completed)":" (not completed)");
     g_free(work->contact_failure);work->contact_failure=g_string_free(message,FALSE);return st;
 }
+
+static lt48_status operation_programmer_open(
+    operation_execute_task *work, lt48_context *context,
+    uint8_t bus, uint8_t address, lt48_programmer **out_programmer
+) {
+    if (work->parallel_path != NULL)
+        return lt48_programmer_open_parallel(work->parallel_path,
+            work->timeout,out_programmer);
+    return lt48_programmer_open(context,bus,address,out_programmer);
+}
+
+/* Every source-family owner below uses the same programmer API. Route its
+ * packet transport at this boundary instead of forking device recipes. */
+#define lt48_programmer_open(ctx,bus,address,out) \
+    operation_programmer_open(work,ctx,bus,address,out)
 
 static lt48_status execute_operation_phase(
     operation_execute_task *work, lt48_m37_resources *resources,
@@ -12466,6 +13115,7 @@ operation_execute_done:
     lt48_installation_close(installation);
     g_task_return_pointer(task, result, operation_execute_result_free);
 }
+#undef lt48_programmer_open
 
 /* Full-image reads replace an image from a previously selected device,
  * as execute_read_finished already does. Partial reads preserve neighbors. */
@@ -12590,8 +13240,15 @@ static void execute_prepared_operation(app_widgets *widgets) {
     }
     if(device_carrier_confirmation_needed(widgets)){device_carrier_ask_confirmation(widgets);return;}
     if(pic18_j_confirmation_needed(widgets)){pic18_j_ask_confirmation(widgets);return;}
-    if (!programmer_target(widgets, &bus, &address) ||
-        !entry_u32(widgets->read_timeout_entry, UINT32_MAX, &timeout) ||
+    if (widgets->selected_parallel_path != NULL && widgets->parallel_ready &&
+        widgets->selected_parallel_kind == PARALLEL_CLASSIC_NIBBLE)
+        bus=address=0u;
+    else if (!programmer_target(widgets, &bus, &address)) {
+        gtk_label_set_text(GTK_LABEL(widgets->read_preparation),
+                           "Programmer target is invalid");
+        return;
+    }
+    if (!entry_u32(widgets->read_timeout_entry, UINT32_MAX, &timeout) ||
         timeout == 0u) {
         gtk_label_set_text(GTK_LABEL(widgets->read_preparation),
                            "Programmer target or timeout is invalid");
@@ -12602,6 +13259,7 @@ static void execute_prepared_operation(app_widgets *widgets) {
     widgets->prepared_operation->pic18_authorization=0;
     widgets->prepared_operation->carrier_authorization=0;
     work->widgets = widgets;
+    work->parallel_path=g_strdup(widgets->selected_parallel_path);
     work->bus = bus;
     work->address = address;
     work->timeout = timeout;
@@ -12609,9 +13267,10 @@ static void execute_prepared_operation(app_widgets *widgets) {
     uint16_t described_product = 0u;
     uint16_t described_version = 0u;
     char descriptor_model[64], descriptor_serial[64];
-    (void)lt48_programmer_describe(bus, address, descriptor_model,
-        sizeof(descriptor_model), descriptor_serial,
-        sizeof(descriptor_serial), &described_product, &described_version);
+    if(work->parallel_path==NULL)
+        (void)lt48_programmer_describe(bus, address, descriptor_model,
+            sizeof(descriptor_model), descriptor_serial,
+            sizeof(descriptor_serial), &described_product, &described_version);
     work->device_version_bcd = described_version;
     if (described_product != 0u) work->product_id = described_product;
     if (widgets->has_reader_identity && widgets->identity_bus == bus &&
@@ -12718,7 +13377,13 @@ static void execute_read(GtkButton *button, gpointer user_data) {
     const char *confirmation;
     lt48_status status;
     (void)button;
-    if (!widgets->programmer_ready) {
+    if (widgets->selected_parallel_path != NULL &&
+        selected_operation_kind(widgets) == LT48_OPERATION_READ &&
+        parallel_read_size(widgets) != 0u) {
+        start_parallel_read(widgets);
+        return;
+    }
+    if (widgets->selected_parallel_path == NULL && !widgets->programmer_ready) {
         widgets->pending_hardware_action = PENDING_HARDWARE_EXECUTE;
         gtk_label_set_text(GTK_LABEL(widgets->read_preparation),
                            "Programmer was not ready; probing and connecting "
@@ -19339,7 +20004,7 @@ static GtkWidget *build_device_page(app_widgets *widgets) {
     GtkWidget *machine_scroll = gtk_scrolled_window_new();
     GtkWidget *machine_actions =
         gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
-    GtkWidget *machine_refresh = gtk_button_new_with_label("Refresh");
+    GtkWidget *machine_refresh = gtk_button_new_with_label("Recheck");
     GtkWidget *machine_done = gtk_button_new_with_label("Done");
     GtkWidget *selection_actions = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
     GtkWidget *selection_help = gtk_button_new_with_label("Help");
@@ -19490,7 +20155,7 @@ static GtkWidget *build_device_page(app_widgets *widgets) {
         widgets->programming_parameters_window, TRUE);
     gtk_window_set_default_size(
         widgets->programming_parameters_window, 520, 300);
-    gtk_window_set_title(widgets->machine_select_window, "Select Machine");
+    gtk_window_set_title(widgets->machine_select_window, "Select LabTool48");
     gtk_window_set_transient_for(widgets->machine_select_window,
                                  widgets->window);
     gtk_window_set_destroy_with_parent(widgets->machine_select_window, TRUE);
@@ -19502,7 +20167,7 @@ static GtkWidget *build_device_page(app_widgets *widgets) {
     gtk_widget_set_margin_start(machine_box, 12);
     gtk_widget_set_margin_end(machine_box, 12);
     widgets->machine_status = gtk_label_new(
-        "Searching for supported programmers…");
+        "Searching for USB and parallel LabTool48 programmers…");
     gtk_label_set_xalign(GTK_LABEL(widgets->machine_status), 0.0F);
     gtk_label_set_wrap(GTK_LABEL(widgets->machine_status), TRUE);
     widgets->machine_list = gtk_list_box_new();
@@ -20259,7 +20924,7 @@ static GtkWidget *build_start_page(void) {
         "3. Linux: install packaging/70-labtool48.rules through the package or an "
         "administrator. Power and connect the programmer. The application probes it "
         "at startup and probes again when an operation is requested after an offline "
-        "start; Search Machine is available when manual selection is needed.\n\n"
+        "start; Select LabTool48 is available when manual selection is needed.\n\n"
         "4. Choose Select and select the exact device from the active database, or "
         "use Auto-ID and review every candidate. Verify package, pin count, bottom "
         "centering, adapter wiring and pin-1 orientation against the datasheet and a "
@@ -21196,7 +21861,7 @@ static GtkWidget *build_menu_bar(app_widgets *widgets) {
     g_menu_append_section(device, NULL, G_MENU_MODEL(device_extensions));
     g_menu_append(options, "Parameters", "win.parameters");
     g_menu_append(options, "Operation", "win.operation");
-    g_menu_append(options, "Search Machine", "win.search-machine");
+    g_menu_append(options, "Select LabTool48", "win.search-machine");
     g_menu_append(options, "Statistic", "win.statistic");
     g_menu_append(options, "ISP/JTAG Planning (offline)", "win.jtag");
     g_menu_append(diagnostics, "Self Test", "win.self-test");
@@ -21924,6 +22589,7 @@ int main(int argc, char **argv) {
     operation_options_snapshot_clear(&widgets);
     g_clear_pointer(&widgets.database_paths, g_ptr_array_unref);
     g_clear_pointer(&widgets.pending_project_query, g_free);
+    g_clear_pointer(&widgets.selected_parallel_path, g_free);
     clear_pending_project_device(&widgets);
     clear_pending_project_operation_options(&widgets);
     g_object_unref(application);

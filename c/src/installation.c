@@ -2882,6 +2882,18 @@ legacy_palce_support:
         lt48_addtab_flash_close(flash);
         return LT48_OK;
     }
+    if(entry.device_class==2031u && entry.device_type==0x127u &&
+       !strcmp((const char *)entry.device_name,"M29W160EB *48TS") &&
+       (!strcmp(entry.vendor,"Numonyx") || !strcmp(entry.vendor,"ST"))){
+        lt48_xp_flash_resources *flash=NULL;
+        if(lt48_xp_flash_open(installation,device_index,&flash)==LT48_OK){
+            items[LT48_OPERATION_READ-1u].availability=LT48_OPERATION_EXECUTABLE;
+            items[LT48_OPERATION_READ-1u].support_level="aec1440_m29w160eb_read_reference";
+            items[LT48_OPERATION_READ-1u].reason="Exact 14.40 D127 read applets/FPGA and 256 x 8192-byte USB owner capture; TSOP48 adapter required; chip read hardware pending";
+        }
+        lt48_xp_flash_close(flash);
+        return LT48_OK;
+    }
     if (lt48_nxp18_member_internal(entry.device_class,entry.device_type) || entry.device_class == 2032u || entry.device_class == 2030u || entry.device_class == 2031u || entry.device_class == 2033u || entry.device_class==2042u || (page_byte21_batch(entry.device_class,entry.device_type)||(sst_page_binding(&entry)||at29_binding(&entry)||((emtc18_binding(&entry)&&emtc18_admitted(entry.device_type))||(nand15_binding(&entry)&&nand15_admitted(entry.device_type)))))) {
         lt48_xp_flash_resources *flash=NULL;
         status=lt48_xp_flash_open(installation,device_index,&flash);
@@ -3328,6 +3340,14 @@ const char *lt48_installation_complete_operation_profile(const lt48_installation
     if(entry.device_class==2026u||entry.device_class==2028u){
         lt48_pof_device *pof=NULL;
         if(lt48_pof_device_open(x,device,&pof)==LT48_OK){lt48_pof_device_close(pof);return "pof-eight-operation";}
+    }
+    if(entry.device_class==2031u && entry.device_type==0x127u &&
+       !strcmp((const char *)entry.device_name,"M29W160EB *48TS") &&
+       (!strcmp(entry.vendor,"Numonyx") || !strcmp(entry.vendor,"ST"))){
+        lt48_xp_flash_resources *r=NULL;
+        if(lt48_xp_flash_open(x,device,&r)==LT48_OK){
+            lt48_xp_flash_close(r);return "xp-shared-word-seven-operation";
+        }
     }
     if(lt48_tpi15_binding_internal(&entry)&&lt48_tpi15_admitted_internal()){lt48_xp_flash_resources*r=NULL;if(!lt48_xp_flash_open(x,device,&r)){lt48_xp_flash_close(r);return "tpi-seven-operation";}}
     if(lt48_xp13_binding_internal(&entry)&&lt48_xp13_admitted_internal()){lt48_xp_flash_resources*r=NULL;if(lt48_xp_flash_open(x,device,&r)==LT48_OK){lt48_xp_flash_close(r);return entry.device_class==2035?"xp-otp-six-operation":"xp-shared-word-seven-operation";}}

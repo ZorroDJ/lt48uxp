@@ -31,6 +31,8 @@ typedef lt48_status (*lt48_programmer_release_fn)(void *context);
 
 struct lt48_programmer {
     libusb_device_handle *handle;
+    lt48_parallel_port *parallel_port;
+    struct lt48_parallel_owner_transport *parallel_bridge;
     uint16_t product_id;
     uint8_t bus_number;
     uint8_t device_address;
@@ -60,6 +62,11 @@ struct lt48_programmer {
     unsigned char armed_plan_sha256[LT48_SHA256_SIZE];
     unsigned char armed_auto_id_confirmation_sha256[LT48_SHA256_SIZE];
 };
+
+lt48_status lt48_parse_monitor_banner_internal(
+    const unsigned char *banner, size_t size,
+    lt48_reader_identity *out_identity
+);
 
 typedef struct lt48_sha256_context {
     uint32_t state[8];

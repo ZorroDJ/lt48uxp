@@ -1,0 +1,48 @@
+#ifndef LT48_PARALLEL_BYTE_INTERNAL_H
+#define LT48_PARALLEL_BYTE_INTERNAL_H
+
+#include <labtool48/labtool48.h>
+
+typedef struct lt48_parallel_byte_io {
+    lt48_status (*read_status)(void *context, uint8_t *value);
+    lt48_status (*write_control)(void *context, uint8_t value);
+    lt48_status (*write_data)(void *context, uint8_t value);
+    lt48_status (*read_data)(void *context, uint8_t *value);
+    lt48_status (*set_direction)(void *context, int input);
+    void (*close)(void *context);
+} lt48_parallel_byte_io;
+
+lt48_status lt48_parallel_open_mock_internal(
+    const lt48_parallel_byte_io *io, void *context, lt48_parallel_port **out_port
+);
+/* Source-bound owner bridge: byte stream on the qualified 4.65 LTKP1
+ * command strobe. These functions are private, not a generic chip API. */
+lt48_status lt48_parallel_monitor_send_internal(
+    lt48_parallel_port *port, uint8_t value, unsigned timeout_ms
+);
+lt48_status lt48_parallel_monitor_receive_internal(
+    lt48_parallel_port *port, uint8_t *value, unsigned timeout_ms
+);
+lt48_status lt48_parallel_monitor_receive_command_internal(
+    lt48_parallel_port *port, uint8_t command, uint8_t *value,
+    unsigned timeout_ms
+);
+/* LTKP1 KP_Call 0x2E: latch the source command byte on Data, TTL 05->04,
+ * then status nibble phases 0C->04. */
+lt48_status lt48_parallel_monitor_receive_ttl_internal(
+    lt48_parallel_port *port, uint8_t command, int first, uint8_t *value,
+    unsigned timeout_ms
+);
+lt48_status lt48_parallel_monitor_payload_internal(
+    lt48_parallel_port *port, uint8_t value, unsigned timeout_ms
+);
+lt48_status lt48_parallel_send_command_internal(
+    lt48_parallel_port *port, uint8_t command,
+    const unsigned char *args, size_t size, unsigned timeout_ms
+);
+lt48_status lt48_parallel_receive_internal(
+    lt48_parallel_port *port, unsigned char *data, size_t size,
+    unsigned timeout_ms
+);
+
+#endif

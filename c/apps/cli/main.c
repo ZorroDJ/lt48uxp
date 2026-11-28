@@ -78,6 +78,14 @@ static int programmer_read_m37(int argc, char **argv);
 
 static void usage(FILE *stream, const char *program) {
     fputs("       labtool48 new-device-lib list|validate [ROOT] [--json]\n",stream);
+    fputs("       labtool48 parallel probe --port /dev/parportN"
+           " [--timeout MS] [--legacy-bootstrap | --status-nibble] [--json]\n", stream);
+    fputs("       labtool48 parallel read-27128|read-27512 --port /dev/parportN"
+          " --installation OWNED-14.40 --output NEW.bin [--timeout MS] [--json]\n",
+          stream);
+    fputs("       labtool48 parallel read-device --port /dev/parportN"
+          " --installation OWNED-14.40 --device-index N --output NEW.bin"
+          " [--start N] [--length N] [--timeout MS] [--json]\n",stream);
     fprintf(stream,
             "usage: %s version [--json]\n"
             "       %s cache import DEFINITIONS PRIVATE-CACHE"
@@ -901,6 +909,235 @@ cleanup:
     return result;
 }
 
+static int parallel_probe_command(int argc, char **argv) {
+    const char *path = NULL;
+    uint32_t timeout = 1500u;
+    lt48_parallel_port *port = NULL;
+    lt48_reader_identity identity;
+    lt48_status status;
+    uint8_t raw_status = 0u;
+    int have_raw_status = 0;
+    int json = 0;
+    int have_timeout = 0;
+    int legacy_bootstrap = 0;
+    int status_nibble = 0;
+    for (int index = 3; index < argc; ++index) {
+        if (strcmp(argv[index], "--port") == 0 && path == NULL &&
+            index + 1 < argc)
+            path = argv[++index];
+        else if (strcmp(argv[index], "--timeout") == 0 && !have_timeout &&
+                 index + 1 < argc && parse_u32(argv[++index], &timeout))
+            have_timeout = 1;
+        else if (strcmp(argv[index], "--json") == 0 && !json)
+            json = 1;
+        else if (strcmp(argv[index], "--legacy-bootstrap") == 0 &&
+                 !legacy_bootstrap)
+            legacy_bootstrap = 1;
+        else if (strcmp(argv[index], "--status-nibble") == 0 &&
+                 !status_nibble)
+            status_nibble = 1;
+        else return 2;
+    }
+    if (path == NULL || timeout == 0u || timeout > 60000u ||
+        (legacy_bootstrap && status_nibble)) return 2;
+    status = lt48_parallel_open(path, &port);
+    if (status == LT48_OK)
+        status = lt48_parallel_probe_with_flags(
+            port, timeout,
+            status_nibble ? LT48_PARALLEL_PROBE_STATUS_NIBBLE :
+            legacy_bootstrap ? LT48_PARALLEL_PROBE_LEGACY_BOOTSTRAP : 0u,
+            &identity);
+    if (status == LT48_TIMEOUT &&
+        lt48_parallel_get_status(port, &raw_status) == LT48_OK)
+        have_raw_status = 1;
+    lt48_parallel_close(port);
+    if (status != LT48_OK) {
+        if (have_raw_status)
+            fprintf(stderr, "labtool48: parallel %s probe at %s: %s "
+                    "(LPT Status 0x%02x; ready requires Status & 0x%02X == 0x%02X)\n",
+                    status_nibble ? "status-nibble" : "byte", path,
+                    lt48_status_string(status), raw_status,
+                    status_nibble ? 0x80 : 0xa0,
+                    status_nibble ? 0x80 : 0xa0);
+        else
+            fprintf(stderr, "labtool48: parallel %s probe at %s: %s\n",
+                    status_nibble ? "status-nibble" : "byte", path,
+                    lt48_status_string(status));
+        return 6;
+    }
+    if (json) {
+        fputs(status_nibble ?
+              "{\"schema\":1,\"transport\":\"parallel-status-nibble\",\"port\":" :
+              "{\"schema\":1,\"transport\":\"parallel-byte\",\"port\":", stdout);
+        print_json_string(path);
+        fputs(",\"model\":", stdout);
+        print_json_string(identity.model);
+        fputs(",\"firmware_version\":", stdout);
+        print_json_string(identity.firmware_version);
+        puts(",\"serial\":null,\"usb_opened\":false,"
+             "\"socket_energized\":false}");
+    } else {
+        printf("%s firmware %s via %s (%s; socket untouched)\n",
+               identity.model, identity.firmware_version, path,
+               status_nibble ? "status-nibble LTKP1" : "byte/SPP bidirectional");
+    }
+    return 0;
+}
+
+static int parallel_read_eprom_command(int argc, char **argv, int is_27512) {
+    const char *path=NULL,*source=NULL,*output=NULL;
+    const char *recipe=is_27512?"OKI:MSM27512AS":"AMD:Am27128";
+    const unsigned bytes=is_27512?65536u:16384u;
+    uint32_t timeout=2000u;
+    int json=0,have_timeout=0;
+    lt48_installation *installation=NULL;
+    lt48_parallel_port *port=NULL;
+    lt48_m37_snapshot_read_execution_result result={0};
+    unsigned char image[65536],digest[LT48_SHA256_SIZE];
+    lt48_status status;
+    for(int i=3;i<argc;i++){
+        if(!strcmp(argv[i],"--port") && path==NULL && i+1<argc)
+            path=argv[++i];
+        else if(!strcmp(argv[i],"--installation") && source==NULL && i+1<argc)
+            source=argv[++i];
+        else if(!strcmp(argv[i],"--output") && output==NULL && i+1<argc)
+            output=argv[++i];
+        else if(!strcmp(argv[i],"--timeout") && !have_timeout &&
+                i+1<argc && parse_u32(argv[++i],&timeout))have_timeout=1;
+        else if(!strcmp(argv[i],"--json") && !json)json=1;
+        else return 2;
+    }
+    if(!path||!source||!output||timeout==0u||timeout>60000u)return 2;
+    if(access(output,F_OK)==0 || errno!=ENOENT){
+        fprintf(stderr,"labtool48: output already exists or cannot be checked: %s\n",output);
+        return 2;
+    }
+    status=lt48_installation_open(source,&installation);
+    if(status==LT48_OK)status=lt48_parallel_open(path,&port);
+    if(status==LT48_OK)status=is_27512?
+        lt48_parallel_read_27512(port,installation,timeout,image,bytes,&result):
+        lt48_parallel_read_27128(port,installation,timeout,image,bytes,&result);
+    lt48_parallel_close(port);
+    lt48_installation_close(installation);
+    if(status==LT48_OK)status=write_new_file(output,image,bytes);
+    if(status!=LT48_OK){
+        fprintf(stderr,"labtool48: parallel %s READ: %s"
+                " (operation %s, finalization %s)\n",
+                is_27512?"27512":"27128",
+                lt48_status_string(status),
+                lt48_status_string(result.operation_status),
+                lt48_status_string(result.finalization_status));
+        return status==LT48_SAFETY_REJECTED?4:6;
+    }
+    lt48_sha256(image,bytes,digest);
+    if(json){
+        fputs("{\"schema\":1,\"transport\":\"parallel-status-nibble\","
+              "\"recipe\":",stdout);
+        print_json_string(recipe);
+        fputs(",\"output\":",stdout);
+        print_json_string(output);
+        printf(",\"bytes\":%u,\"sha256\":\"",bytes);
+        print_hex(digest,sizeof(digest));
+        fputs("\",\"catalogue_id_verified\":false,"
+              "\"socket_powered_off\":true,\"monitor_restored\":true}\n",stdout);
+    }else{
+        printf("LabTool-48 2.20 parallel %s READ: %u bytes saved to %s\n"
+               "SHA-256: ",is_27512?"27512":"27128",bytes,output);
+        print_hex(digest,sizeof(digest));
+        puts("\nsource cleanup, reset, idle FPGA and monitor check passed");
+    }
+    return 0;
+}
+
+static int parallel_read_device_command(int argc, char **argv) {
+    const char *path=NULL,*source=NULL,*output=NULL;
+    uint32_t index=0u,start=0u,length=0u,timeout=2000u;
+    int have_index=0,have_start=0,have_length=0,have_timeout=0,json=0;
+    lt48_installation *installation=NULL;
+    lt48_parallel_port *port=NULL;
+    lt48_device_spec spec={0};
+    lt48_m37_snapshot_read_execution_result result={0};
+    unsigned char *image=NULL,digest[LT48_SHA256_SIZE];
+    lt48_status status;
+    for(int i=3;i<argc;i++){
+        if(!strcmp(argv[i],"--port") && !path && i+1<argc)
+            path=argv[++i];
+        else if(!strcmp(argv[i],"--installation") && !source && i+1<argc)
+            source=argv[++i];
+        else if(!strcmp(argv[i],"--output") && !output && i+1<argc)
+            output=argv[++i];
+        else if(!strcmp(argv[i],"--device-index") && !have_index &&
+                i+1<argc && parse_u32(argv[++i],&index))have_index=1;
+        else if(!strcmp(argv[i],"--start") && !have_start && i+1<argc &&
+                parse_u32(argv[++i],&start))have_start=1;
+        else if(!strcmp(argv[i],"--length") && !have_length &&
+                i+1<argc && parse_u32(argv[++i],&length))have_length=1;
+        else if(!strcmp(argv[i],"--timeout") && !have_timeout &&
+                i+1<argc && parse_u32(argv[++i],&timeout))have_timeout=1;
+        else if(!strcmp(argv[i],"--json") && !json)json=1;
+        else return 2;
+    }
+    if(!path||!source||!output||!have_index||!timeout||timeout>60000u)
+        return 2;
+    if(access(output,F_OK)==0 || errno!=ENOENT){
+        fprintf(stderr,"labtool48: output already exists or cannot be checked: %s\n",output);
+        return 2;
+    }
+    status=lt48_installation_open(source,&installation);
+    if(status==LT48_OK)status=lt48_installation_resolve_device(
+        installation,(size_t)index,&spec);
+    if(status==LT48_OK){
+        if(!have_length)length=spec.capacity_bytes-start;
+        if(start>=spec.capacity_bytes || !length ||
+           (uint64_t)start+length>spec.capacity_bytes || length>16u*1024u*1024u)
+            status=LT48_INVALID_ARGUMENT;
+    }
+    if(status==LT48_OK){
+        image=malloc(length);
+        if(!image)status=LT48_NO_MEMORY;
+    }
+    if(status==LT48_OK)status=lt48_parallel_open(path,&port);
+    if(status==LT48_OK)status=lt48_parallel_read_device(port,installation,
+        index,start,length,timeout,image,length,&result);
+    lt48_parallel_close(port);
+    lt48_installation_close(installation);
+    if(status==LT48_OK)status=write_new_file(output,image,length);
+    if(status!=LT48_OK){
+        if(result.finalization_phase_count==0u)
+            fprintf(stderr,"labtool48: parallel device %u READ: %s "
+                    "(operation not started or cleanup unreported)\n",
+                    index,lt48_status_string(status));
+        else fprintf(stderr,"labtool48: parallel device %u READ: %s"
+                " (operation %s, finalization %s)\n",index,
+                lt48_status_string(status),
+                lt48_status_string(result.operation_status),
+                lt48_status_string(result.finalization_status));
+        free(image);
+        return status==LT48_SAFETY_REJECTED?4:6;
+    }
+    lt48_sha256(image,length,digest);
+    free(image);
+    if(json){
+        fputs("{\"schema\":1,\"transport\":\"parallel-status-nibble\","
+              "\"vendor\":",stdout);print_json_string(spec.catalogue.vendor);
+        fputs(",\"device\":",stdout);
+        print_json_string((const char *)spec.catalogue.device_name);
+        fputs(",\"output\":",stdout);print_json_string(output);
+        printf(",\"index\":%u,\"start\":%u,\"bytes\":%u,\"sha256\":\"",
+               index,start,length);
+        print_hex(digest,sizeof(digest));
+        fputs("\",\"catalogue_id_verified\":false,"
+              "\"socket_powered_off\":true,\"monitor_restored\":true}\n",stdout);
+    }else{
+        printf("LabTool-48 2.20 parallel %s:%s READ: %u bytes at %u saved to %s\nSHA-256: ",
+            spec.catalogue.vendor,(const char *)spec.catalogue.device_name,
+            length,start,output);
+        print_hex(digest,sizeof(digest));
+        puts("\nsource cleanup, reset, idle FPGA and monitor check passed");
+    }
+    return 0;
+}
+
 static int open_programmer(int argc, char **argv, int initialize) {
     lt48_context *context = NULL;
     lt48_programmer *programmer = NULL;
@@ -1372,10 +1609,10 @@ static int catalogue_search(const char *installation, const char *query, int jso
                 } else {
                     fputs("null", stdout);
                 }
-                printf(",\"table_index\":%u,\"device_class\":%u,"
+                printf(",\"device_index\":%zu,\"table_index\":%u,\"device_class\":%u,"
                        "\"device_type\":%u,\"manufacturer_id\":%u,"
                        "\"device_id\":%u,\"definition_file\":",
-                       entry.table_index, entry.device_class, entry.device_type,
+                       device_index, entry.table_index, entry.device_class, entry.device_type,
                        entry.manufacturer_id, entry.device_id);
                 if (stem != NULL) {
                     printf("\"%s.rez\"", stem);
@@ -1384,7 +1621,7 @@ static int catalogue_search(const char *installation, const char *query, int jso
                 }
                 printf(",\"definition_resource\":\"D%x\"}", entry.device_type);
             } else {
-                printf("%s:%.*s class=%u type=%u -> ", entry.vendor,
+                printf("[%zu] %s:%.*s class=%u type=%u -> ", device_index, entry.vendor,
                        (int)entry.device_name_length,
                        entry.device_name == NULL ? "" :
                            (const char *)entry.device_name,
@@ -2805,6 +3042,31 @@ static int catalogue_plan_read(
         fprintf(stderr, "labtool48: exact selector matched %zu devices\n", matches);
         status = LT48_NOT_FOUND;
         goto fail;
+    }
+    status=lt48_installation_get_device(installation,selected,&entry);
+    if(status!=LT48_OK)goto fail;
+    if(entry.device_class==2031u && entry.device_type==0x127u &&
+       !strcmp((const char *)entry.device_name,"M29W160EB *48TS") &&
+       (!strcmp(entry.vendor,"Numonyx") || !strcmp(entry.vendor,"ST"))){
+        lt48_xp_flash_resources *flash=NULL;
+        status=lt48_xp_flash_open(installation,selected,&flash);
+        if(status==LT48_OK)status=lt48_xp_flash_validate(flash,
+            LT48_OPERATION_READ,start,length,NULL,0);
+        lt48_xp_flash_close(flash);
+        if(status!=LT48_OK)goto fail;
+        if(report_path!=NULL){status=LT48_UNSUPPORTED;goto fail;}
+        if(json){
+            fputs("{\"schema\":1,\"operation\":\"read\",\"selector\":",stdout);
+            print_json_string(selector);
+            printf(",\"start\":%u,\"length\":%u,\"definition\":\"D127\","
+                   "\"support_level\":\"aec1440_m29w160eb_read_reference\","
+                   "\"plan_available\":false,\"offline\":true,\"usb_opened\":false}\n",
+                   start,length);
+        }else
+            printf("%s READ 0x%x..0x%x: source-bound D127; serialized offline "
+                   "plan unavailable; no USB opened\n",selector,start,start+length);
+        lt48_installation_close(installation);
+        return 0;
     }
     status = lt48_m37_resources_open(installation, selected, &resources);
     if (status == LT48_OK) {
@@ -6919,6 +7181,18 @@ static int new_device_lib_command(const char *path,int json) {
 }
 
 static int main_dispatch(int argc, char **argv) {
+    if (argc >= 3 && strcmp(argv[1], "parallel") == 0 &&
+        strcmp(argv[2], "probe") == 0)
+        return parallel_probe_command(argc, argv);
+    if (argc >= 3 && !strcmp(argv[1], "parallel") &&
+        !strcmp(argv[2], "read-27128"))
+        return parallel_read_eprom_command(argc, argv, 0);
+    if (argc >= 3 && !strcmp(argv[1], "parallel") &&
+        !strcmp(argv[2], "read-27512"))
+        return parallel_read_eprom_command(argc, argv, 1);
+    if (argc >= 3 && !strcmp(argv[1], "parallel") &&
+        !strcmp(argv[2], "read-device"))
+        return parallel_read_device_command(argc, argv);
     if(argc>=3 && argc<=5 && !strcmp(argv[1],"new-device-lib") &&
        (!strcmp(argv[2],"list")||!strcmp(argv[2],"validate"))) {
         int json=!strcmp(argv[argc-1],"--json");

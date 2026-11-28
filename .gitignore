@@ -19,3 +19,8 @@ core.*
 /build*/
 /dist/
 !NewDeviceLib/applets/atmel-word-timeout-tail.bin
+
+# Local-only development area: diaries, analysis and tests. Never publish.
+/custom/*
+!/custom/Free48.png
+!/custom/Free48.svg

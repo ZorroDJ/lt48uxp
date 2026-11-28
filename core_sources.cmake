@@ -154,5 +154,7 @@ add_library(labtool48_core SHARED
     c/src/trace.c
     c/src/usb_libusb.c
     c/src/reader_identity.c
+    c/src/parallel_byte.c
+    c/src/parallel_owner_transport.c
 )
 target_sources(labtool48_core PRIVATE c/src/eep21_erase.c)

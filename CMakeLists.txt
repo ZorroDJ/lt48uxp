@@ -124,4 +124,21 @@ if(BUILD_TESTING)
     target_compile_definitions(labtool48-identity-test PRIVATE ORIGINAL_IDENTITY_APPLET=1)
   endif()
   add_test(NAME reader-identity-offline COMMAND labtool48-identity-test)
+  # Local-only development tests live in the ignored custom/local tree.
+  # They are wired in only when that private directory is present.
+  if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/custom/local/packaging/test_parallel_byte.c")
+    add_executable(labtool48-parallel-byte-test
+      custom/local/packaging/test_parallel_byte.c)
+    target_link_libraries(labtool48-parallel-byte-test PRIVATE LabTool48::core)
+    add_test(NAME parallel-byte-offline COMMAND labtool48-parallel-byte-test)
+  endif()
+  if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/custom/local/packaging/test_m29w160eb1440_read.c")
+    add_executable(labtool48-m29w160eb1440-test
+      custom/local/packaging/test_m29w160eb1440_read.c)
+    target_link_libraries(labtool48-m29w160eb1440-test PRIVATE LabTool48::core)
+    add_test(NAME m29w160eb1440-read-reference
+      COMMAND labtool48-m29w160eb1440-test)
+    set_tests_properties(m29w160eb1440-read-reference
+      PROPERTIES SKIP_RETURN_CODE 77)
+  endif()
 endif()

@@ -228,8 +228,10 @@ static lt48_status read_zapplet_banner(lt48_programmer *p, unsigned timeout,
 }
 #endif
 
-static lt48_status parse_banner(const unsigned char *banner, size_t size,
-                                lt48_reader_identity *out_identity) {
+lt48_status lt48_parse_monitor_banner_internal(
+    const unsigned char *banner, size_t size,
+    lt48_reader_identity *out_identity
+) {
     static const char separator[] = " Firmware Version ";
     char text[65] = {0};
     char *version;
@@ -289,7 +291,8 @@ lt48_status lt48_programmer_identify(lt48_programmer *programmer,
                                 &banner_size);
     if (status != LT48_OK) return status;
 #endif
-    status = parse_banner(banner, banner_size, out_identity);
+    status = lt48_parse_monitor_banner_internal(
+        banner, banner_size, out_identity);
     if (status != LT48_OK) return status;
 #ifdef ORIGINAL_IDENTITY_APPLET
     out_identity->serial_status = read_serial(programmer, serial_applet_path,

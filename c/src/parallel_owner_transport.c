@@ -191,9 +191,12 @@ static lt48_status transport_write(void *context,uint8_t endpoint,
         if(!s->reply_size)ack(s);
         break;
     case 0x40:
+        /* FX2 indicator opcode: 2.20 monitor command 40 takes its mask as
+         * the following data byte and returns no monitor byte. */
         if(size<2u)return LT48_FORMAT_ERROR;
-        status=send_byte(s,data[1]);
-        if(status==LT48_OK){ack(s);status=receive_byte(s,s->reply+2);}
+        status=send_byte(s,0x40u);
+        if(status==LT48_OK)status=send_payload(s,data[1]);
+        if(status==LT48_OK)ack(s);
         break;
     case 0x41:
         if(size<2u)return LT48_FORMAT_ERROR;

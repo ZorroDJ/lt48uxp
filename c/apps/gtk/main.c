@@ -666,6 +666,7 @@ typedef struct programmer_init_task {
     uint8_t address;
     uint32_t timeout_ms;
     char *serial_applet_path;
+    char *parallel_path;
 } programmer_init_task;
 
 typedef struct programmer_init_result {
@@ -4559,6 +4560,36 @@ static int programmer_target(
     return 1;
 }
 
+/* Diagnostics must use the same transport selected in Machine: USB or the
+ * identified classic parallel reader. */
+static int diagnostics_target(
+    app_widgets *widgets, uint8_t *out_bus, uint8_t *out_address,
+    const char **out_parallel_path
+) {
+    if (widgets->selected_parallel_path != NULL) {
+        if (!widgets->parallel_ready ||
+            widgets->selected_parallel_kind != PARALLEL_CLASSIC_NIBBLE)
+            return 0;
+        *out_bus = 0u;
+        *out_address = 0u;
+        *out_parallel_path = widgets->selected_parallel_path;
+        return 1;
+    }
+    *out_parallel_path = NULL;
+    return programmer_target(widgets, out_bus, out_address);
+}
+
+static lt48_status open_diagnostics_programmer(
+    lt48_context *context, uint8_t bus, uint8_t address,
+    const char *parallel_path, uint32_t timeout_ms,
+    lt48_programmer **out_programmer
+) {
+    if (parallel_path != NULL)
+        return lt48_programmer_open_parallel(
+            parallel_path, timeout_ms, out_programmer);
+    return lt48_programmer_open(context, bus, address, out_programmer);
+}
+
 static void set_programmer_target(
     app_widgets *widgets, uint8_t bus, uint8_t address, uint16_t product_id
 ) {
@@ -4873,6 +4904,7 @@ static void programmer_init_task_free(gpointer data) {
     programmer_init_task *request = data;
     if (request == NULL) return;
     g_free(request->serial_applet_path);
+    g_free(request->parallel_path);
     g_free(request);
 }
 
@@ -6158,6 +6190,14 @@ static void auto_id_candidate_accept(GtkButton *button, gpointer user_data) {
     if (row == NULL) return;
     commit_device_row(GTK_LIST_BOX(widgets->auto_id_list), row, widgets);
     gtk_widget_set_visible(GTK_WIDGET(widgets->auto_id_window), FALSE);
+}
+
+static void auto_id_row_activated(
+    GtkListBox *box, GtkListBoxRow *row, gpointer user_data
+) {
+    (void)box;
+    (void)row;
+    auto_id_candidate_accept(NULL, user_data);
 }
 
 static void eprom_auto_id_worker(
@@ -15693,7 +15733,9 @@ static void led_test_worker(GTask *task, gpointer source, gpointer data, GCancel
     lt48_transport_info info;
     lt48_status status = lt48_context_create(&context);
     (void)source;
-    if (status == LT48_OK) status = lt48_programmer_open(context, request->bus, request->address, &programmer);
+    if (status == LT48_OK) status = open_diagnostics_programmer(
+        context, request->bus, request->address, request->parallel_path,
+        request->timeout_ms, &programmer);
     if (status == LT48_OK) status = lt48_programmer_transport_initialize(programmer, request->timeout_ms, &info);
     for (unsigned mask = 1; status == LT48_OK && mask <= 4; mask <<= 1) {
         if (g_cancellable_is_cancelled(cancel)) { status = LT48_CANCELLED; break; }
@@ -15720,21 +15762,23 @@ static void led_test_finished(GObject *source, GAsyncResult *result, gpointer da
 }
 static void led_test_clicked(GtkButton *button, gpointer data) {
     app_widgets *widgets = data; uint8_t bus, address; uint32_t timeout;
+    const char *parallel_path;
     (void)button;
     if (widgets->programmer_initializing || widgets->read_cancellable || widgets->active_background_tasks) {
         gtk_label_set_text(GTK_LABEL(widgets->diagnostics_status), "Wait for the current task to finish before the LED test."); return;
     }
-    if (!programmer_target(widgets, &bus, &address) ||
+    if (!diagnostics_target(widgets, &bus, &address, &parallel_path) ||
         !entry_u32(widgets->programmer_timeout_entry, UINT32_MAX, &timeout) || !timeout) {
-        gtk_label_set_text(GTK_LABEL(widgets->diagnostics_status), "Select a programmer in Machine first."); return;
+        gtk_label_set_text(GTK_LABEL(widgets->diagnostics_status), "Select a ready programmer in Machine first."); return;
     }
     programmer_init_task *request = g_new0(programmer_init_task, 1);
     request->bus = bus; request->address = address; request->timeout_ms = timeout;
+    request->parallel_path = g_strdup(parallel_path);
     widgets->programmer_initializing = 1;
     gtk_widget_set_sensitive(widgets->diagnostics_run_button, FALSE);
     gtk_label_set_text(GTK_LABEL(widgets->diagnostics_status), "Testing front-panel LEDs only…");
     GTask *task = tracked_task_new(widgets, NULL, led_test_finished);
-    g_task_set_task_data(task, request, g_free); g_task_run_in_thread(task, led_test_worker); g_object_unref(task);
+    g_task_set_task_data(task, request, programmer_init_task_free); g_task_run_in_thread(task, led_test_worker); g_object_unref(task);
 }
 
 typedef struct hardware_test_task {
@@ -15749,7 +15793,10 @@ typedef struct hardware_test_result {
     lt48_hardware_test_result report;
 } hardware_test_result;
 static void hardware_test_task_free(gpointer data) {
-    hardware_test_task *r=data;g_free(r->installation);g_free(r);
+    hardware_test_task *r=data;
+    g_free(r->installation);
+    g_free(r->target.parallel_path);
+    g_free(r);
 }
 static void hardware_test_worker(GTask *task,gpointer source,gpointer data,GCancellable *cancel) {
     hardware_test_task *r=data;hardware_test_result *out=g_new0(hardware_test_result,1);
@@ -15760,7 +15807,9 @@ static void hardware_test_worker(GTask *task,gpointer source,gpointer data,GCanc
         out->status=r->empty_confirmed?lt48_installation_idle_fpga(r->installation,&idle,&size):LT48_SAFETY_REJECTED;
     }
     if(out->status==LT48_OK)out->status=lt48_context_create(&ctx);
-    if(out->status==LT48_OK)out->status=lt48_programmer_open(ctx,r->target.bus,r->target.address,&p);
+    if(out->status==LT48_OK)out->status=open_diagnostics_programmer(
+        ctx,r->target.bus,r->target.address,r->target.parallel_path,
+        r->target.timeout_ms,&p);
     if(out->status==LT48_OK)out->status=lt48_programmer_transport_initialize(p,r->target.timeout_ms,&info);
     if(out->status==LT48_OK)out->status=lt48_programmer_set_cancel_check(p,gio_cancelled,cancel);
     if(out->status==LT48_OK)out->status=lt48_programmer_hardware_test(p,r->kind,idle,size,r->target.timeout_ms,&out->report);
@@ -15797,6 +15846,7 @@ static void hardware_test_finished(GObject *source,GAsyncResult *result,gpointer
 }
 static void hardware_test_clicked(GtkButton *button,gpointer data) {
     app_widgets *w=data;uint8_t bus,address;uint32_t timeout;
+    const char *parallel_path;
     if(w->programmer_initializing||w->read_cancellable||w->active_background_tasks) {
         gtk_label_set_text(GTK_LABEL(w->diagnostics_status),"Wait for the current task to finish before hardware diagnostics.");return;
     }
@@ -15805,11 +15855,12 @@ static void hardware_test_clicked(GtkButton *button,gpointer data) {
     if(kind==LT48_HARDWARE_TEST_EMPTY_SOCKET&&(!empty||!gtk_check_button_get_active(empty))) {
         gtk_label_set_text(GTK_LABEL(w->diagnostics_status),"Remove every chip, adapter and fixture, then confirm that the ZIF socket is empty.");return;
     }
-    if(!programmer_target(w,&bus,&address)||!entry_u32(w->programmer_timeout_entry,UINT32_MAX,&timeout)||!timeout) {
-        gtk_label_set_text(GTK_LABEL(w->diagnostics_status),"Select a programmer in Machine first.");return;
+    if(!diagnostics_target(w,&bus,&address,&parallel_path)||!entry_u32(w->programmer_timeout_entry,UINT32_MAX,&timeout)||!timeout) {
+        gtk_label_set_text(GTK_LABEL(w->diagnostics_status),"Select a ready programmer in Machine first.");return;
     }
     hardware_test_task *r=g_new0(hardware_test_task,1);
-    r->target=(programmer_init_task){.bus=bus,.address=address,.timeout_ms=timeout};r->kind=kind;
+    r->target=(programmer_init_task){.bus=bus,.address=address,
+        .timeout_ms=timeout,.parallel_path=g_strdup(parallel_path)};r->kind=kind;
     r->empty_confirmed=empty&&gtk_check_button_get_active(empty);
     r->installation=g_strdup(gtk_editable_get_text(GTK_EDITABLE(w->diagnostics_installation_entry)));
     /* Confirmation is consumed: every socket test needs a fresh affirmation. */
@@ -19929,6 +19980,25 @@ static void selection_cancel_clicked(GtkButton *button, gpointer user_data) {
         GTK_WIDGET(widgets->device_select_window), FALSE);
 }
 
+/* A double click (or Enter on the list) confirms the selected row, exactly
+ * like the "Use selected device" button. */
+static void device_row_activated(
+    GtkListBox *box, GtkListBoxRow *row, gpointer user_data
+) {
+    (void)box;
+    (void)row;
+    selection_done_clicked(NULL, user_data);
+}
+
+/* Keep keyboard focus on the device-name search field whenever the Change
+ * Device window is presented. */
+static void device_select_mapped(GtkWidget *window, gpointer user_data) {
+    app_widgets *widgets = user_data;
+    (void)window;
+    if (widgets->query_entry != NULL)
+        gtk_widget_grab_focus(widgets->query_entry);
+}
+
 static void operation_message_changed(
     GObject *object, GParamSpec *parameter, gpointer user_data
 ) {
@@ -20139,6 +20209,10 @@ static GtkWidget *build_device_page(app_widgets *widgets) {
                      G_CALLBACK(auto_id_vendor_selected), widgets);
     g_signal_connect(widgets->auto_id_list, "row-selected",
                      G_CALLBACK(auto_id_candidate_changed), widgets);
+    gtk_list_box_set_activate_on_single_click(
+        GTK_LIST_BOX(widgets->auto_id_list), FALSE);
+    g_signal_connect(widgets->auto_id_list, "row-activated",
+                     G_CALLBACK(auto_id_row_activated), widgets);
     g_signal_connect(auto_id_accept, "clicked",
                      G_CALLBACK(auto_id_candidate_accept), widgets);
     g_signal_connect_swapped(auto_id_cancel, "clicked",
@@ -20883,6 +20957,10 @@ static GtkWidget *build_device_page(app_widgets *widgets) {
                                     GTK_SELECTION_SINGLE);
     g_signal_connect(widgets->device_list, "row-selected",
                      G_CALLBACK(preview_device_selected), widgets);
+    gtk_list_box_set_activate_on_single_click(
+        GTK_LIST_BOX(widgets->device_list), FALSE);
+    g_signal_connect(widgets->device_list, "row-activated",
+                     G_CALLBACK(device_row_activated), widgets);
     g_signal_connect(widgets->installation_entry, "changed",
                      G_CALLBACK(database_path_changed), widgets);
     gtk_frame_set_child(GTK_FRAME(vendor_frame), vendor_scroll);
@@ -20900,6 +20978,9 @@ static GtkWidget *build_device_page(app_widgets *widgets) {
     gtk_box_append(GTK_BOX(selection_actions), selection_done);
     gtk_box_append(GTK_BOX(select_box), selection_actions);
     gtk_window_set_child(widgets->device_select_window, select_box);
+    gtk_window_set_focus(widgets->device_select_window, widgets->query_entry);
+    g_signal_connect(widgets->device_select_window, "map",
+                     G_CALLBACK(device_select_mapped), widgets);
     g_signal_connect(selection_done, "clicked",
                      G_CALLBACK(selection_done_clicked), widgets);
     g_signal_connect(selection_cancel, "clicked",

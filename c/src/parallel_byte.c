@@ -143,6 +143,12 @@ static lt48_status probe_status_nibble(lt48_parallel_port *port,
         status = nibble_read(port, banner + i, timeout_ms);
         if (status != LT48_OK) return status;
     }
+    if (getenv("LT48_PARALLEL_PROBE_TRACE")) {
+        fprintf(stderr, "nibble banner:");
+        for (size_t i = 0u; i < length; ++i)
+            fprintf(stderr, " %02x", banner[i]);
+        fprintf(stderr, "\n");
+    }
     return lt48_parse_monitor_banner_internal(banner, length, identity);
 }
 
@@ -299,6 +305,12 @@ lt48_status lt48_parallel_probe_with_flags(
     if (length < 20u || length >= sizeof(banner)) return LT48_FORMAT_ERROR;
     status = lt48_parallel_receive_internal(port, banner, length, timeout_ms);
     if (status != LT48_OK) return status;
+    if (getenv("LT48_PARALLEL_PROBE_TRACE")) {
+        fprintf(stderr, "byte probe banner:");
+        for (size_t i = 0u; i < length; ++i)
+            fprintf(stderr, " %02x", banner[i]);
+        fprintf(stderr, "\n");
+    }
     return lt48_parse_monitor_banner_internal(banner, length, out_identity);
 }
 

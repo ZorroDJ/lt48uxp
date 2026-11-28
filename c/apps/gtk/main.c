@@ -5427,6 +5427,7 @@ static void refresh_programmers(GtkButton *button, gpointer user_data) {
     GtkListBoxRow *target_row = NULL;
     GtkListBoxRow *machine_target_row = NULL;
     GtkListBoxRow *parallel_target_row = NULL;
+    GtkListBoxRow *parallel_autodetect_row = NULL;
     GPtrArray *ports = parallel_port_paths();
     lt48_status status;
     size_t count = 0;
@@ -5520,6 +5521,9 @@ static void refresh_programmers(GtkButton *button, gpointer user_data) {
                  kind <= PARALLEL_UXP_BIDIRECTIONAL; ++kind) {
                 GtkWidget *row = parallel_port_row(path, kind, permitted);
                 gtk_list_box_append(GTK_LIST_BOX(widgets->machine_list), row);
+                if (permitted && kind == PARALLEL_CLASSIC_NIBBLE &&
+                    parallel_autodetect_row == NULL)
+                    parallel_autodetect_row = GTK_LIST_BOX_ROW(row);
                 if (widgets->selected_parallel_kind == kind &&
                     g_strcmp0(widgets->selected_parallel_path, path) == 0)
                     parallel_target_row = GTK_LIST_BOX_ROW(row);
@@ -5535,6 +5539,16 @@ static void refresh_programmers(GtkButton *button, gpointer user_data) {
                                     machine_target_row);
             if (!widgets->programmer_initializing)
                 programmer_initialize(NULL, widgets);
+        } else if (parallel_autodetect_row != NULL) {
+            /* No machine chosen yet: probe the first accessible parallel
+             * port with the classic nibble identity exchange. This only
+             * reads the banner; no socket operation is started. */
+            gtk_list_box_select_row(GTK_LIST_BOX(widgets->machine_list),
+                                    parallel_autodetect_row);
+            if (widgets->machine_status != NULL)
+                gtk_label_set_text(GTK_LABEL(widgets->machine_status),
+                    "Auto-detecting LabTool on the parallel port "
+                    "(classic nibble)…");
         } else {
             clear_programmer_target(widgets);
             g_clear_pointer(&widgets->selected_parallel_path, g_free);
@@ -5542,8 +5556,8 @@ static void refresh_programmers(GtkButton *button, gpointer user_data) {
             widgets->parallel_ready = 0;
             if (ports->len != 0u && widgets->machine_status != NULL)
                 gtk_label_set_text(GTK_LABEL(widgets->machine_status),
-                    "Parallel port detected. Select classic nibble or "
-                    "XP/UXP bidirectional, then Recheck.");
+                    "Parallel port detected but not accessible. Check the "
+                    "ppdev permissions in Options → Select LabTool48.");
         }
     }
     g_free(items);
@@ -21061,7 +21075,7 @@ static GtkWindow *build_help_window(app_widgets *widgets) {
     GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
     GtkWidget *content = build_start_page();
     GtkWidget *done = gtk_button_new_with_label("Close");
-    gtk_window_set_title(window, "LabTool-48UXP Help Topics");
+    gtk_window_set_title(window, "Free48 Help Topics");
     gtk_window_set_transient_for(window, widgets->window);
     gtk_window_set_destroy_with_parent(window, TRUE);
     gtk_window_set_hide_on_close(window, TRUE);
@@ -21538,6 +21552,43 @@ static gboolean deferred_window_close(gpointer user_data) {
     return G_SOURCE_REMOVE;
 }
 
+/* About-box logo. Prefer the project PNG, then the copy installed next to
+ * the executable, then conventional system data directories. */
+static GdkPaintable *free48_logo_paintable(void) {
+    const char *configured = g_getenv("FREE48_LOGO");
+    char *project = project_path("custom/Free48.png");
+    char *exe = NULL, *exe_dir = NULL, *installed = NULL;
+    GdkTexture *texture = NULL;
+    GError *error = NULL;
+    static const char *const system_paths[] = {
+        "/usr/local/share/labtool48/Free48.png",
+        "/usr/share/labtool48/Free48.png",
+        NULL
+    };
+    if (configured != NULL && configured[0] != '\0')
+        texture = gdk_texture_new_from_filename(configured, NULL);
+    if (texture == NULL && project != NULL)
+        texture = gdk_texture_new_from_filename(project, &error);
+    g_clear_error(&error);
+    g_free(project);
+    if (texture == NULL) {
+        exe = g_file_read_link("/proc/self/exe", NULL);
+        if (exe != NULL) {
+            exe_dir = g_path_get_dirname(exe);
+            installed = g_build_filename(exe_dir, "..", "share", "labtool48",
+                                         "Free48.png", NULL);
+            texture = gdk_texture_new_from_filename(installed, &error);
+            g_clear_error(&error);
+            g_free(installed);
+            g_free(exe_dir);
+        }
+        g_free(exe);
+    }
+    for (size_t i = 0u; texture == NULL && system_paths[i] != NULL; ++i)
+        texture = gdk_texture_new_from_filename(system_paths[i], NULL);
+    return texture == NULL ? NULL : GDK_PAINTABLE(texture);
+}
+
 static void shell_action(
     GSimpleAction *action, GVariant *parameter, gpointer user_data
 ) {
@@ -21704,11 +21755,22 @@ static void shell_action(
     }
     if (strcmp(name, "about") == 0) {
         GtkWidget *about = gtk_about_dialog_new();
-        gtk_about_dialog_set_program_name(
-            GTK_ABOUT_DIALOG(about), "LabTool-48UXP");
+        GdkPaintable *logo;
+        gtk_about_dialog_set_program_name(GTK_ABOUT_DIALOG(about), "Free48");
+        gtk_about_dialog_set_version(GTK_ABOUT_DIALOG(about), "0.1.0");
         gtk_about_dialog_set_comments(
             GTK_ABOUT_DIALOG(about),
-            "Independent Linux programmer software using the portable C core");
+            "This is Free48, a fork of LT48UXP by ashurbanipal-labs. "
+            "Free48 started as a branch of patches, but now supports both "
+            "USB LabTool-48UXP and parallel-port-only LabTool-48 2.x "
+            "programmers.");
+        gtk_about_dialog_set_website(
+            GTK_ABOUT_DIALOG(about), "https://github.com/ZorroDJ/lt48uxp");
+        logo = free48_logo_paintable();
+        if (logo != NULL) {
+            gtk_about_dialog_set_logo(GTK_ABOUT_DIALOG(about), logo);
+            g_object_unref(logo);
+        }
         gtk_window_set_transient_for(GTK_WINDOW(about), widgets->window);
         gtk_window_present(GTK_WINDOW(about));
         return;
@@ -22566,7 +22628,7 @@ static void activate(GtkApplication *application, gpointer user_data) {
     g_signal_connect(
         window, "close-request",
         G_CALLBACK(clear_window_focus_before_close), widgets);
-    gtk_window_set_title(GTK_WINDOW(window), "LabTool-48UXP");
+    gtk_window_set_title(GTK_WINDOW(window), "Free48");
     gtk_window_set_default_size(GTK_WINDOW(window), 1100, 700);
     outer = gtk_box_new(GTK_ORIENTATION_VERTICAL, 6);
     gtk_widget_set_margin_bottom(outer, 6);

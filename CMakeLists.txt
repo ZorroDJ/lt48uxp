@@ -86,6 +86,7 @@ install(TARGETS labtool48_core labtool48 labtool48-gtk RUNTIME DESTINATION ${CMA
 install(DIRECTORY c/include/ DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
 install(FILES packaging/labtool48.desktop DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)
 install(FILES custom/Free48.svg DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/scalable/apps RENAME labtool48-uxp.svg)
+install(FILES custom/Free48.png DESTINATION ${CMAKE_INSTALL_DATADIR}/labtool48)
 install(DIRECTORY c/applets/identity/ DESTINATION ${CMAKE_INSTALL_DATADIR}/labtool48/identity
         PATTERN "build" EXCLUDE PATTERN ".gitignore" EXCLUDE)
 install(FILES packaging/70-labtool48.rules DESTINATION ${CMAKE_INSTALL_LIBDIR}/udev/rules.d)

@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="custom/Free48.png" alt="Free48 — LabTool-48UXP programmer" width="240">
+  <img src="custom/Free48.png" alt="Free48 — LabTool-48/48UXP programmer" width="240">
 </p>
 
 # LT48UXP with some fixes
@@ -62,7 +62,7 @@ Download `lt48uxp_0.1.0-test.20261124.1_amd64.deb`, then:
 sudo apt install ./lt48uxp_0.1.0-test.20261124.1_amd64.deb
 ```
 
-Launch **LabTool-48UXP** from the application menu, or run `labtool48-gtk`.
+Launch **Free48** from the application menu, or run `labtool48-gtk`.
 Run it as your normal desktop user. The package installs a udev rule; reconnect
 USB after installation. On a remotely logged-in/non-desktop session, check device
 permissions rather than running the GUI as root. Uninstall with:

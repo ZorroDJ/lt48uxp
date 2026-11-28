@@ -238,8 +238,8 @@ static lt48_status jedec_export(
     fuse_sum = map_checksum(fuses, fuse_count);
     writer_bytes(&writer, &stx, 1u);
     writer_bytes(
-        &writer, "LabTool-48UXP portable JEDEC*\r\n",
-        sizeof("LabTool-48UXP portable JEDEC*\r\n") - 1u);
+        &writer, "Free48 portable JEDEC*\r\n",
+        sizeof("Free48 portable JEDEC*\r\n") - 1u);
     writer_format(&writer, "QF%zu*\r\nF1*\r\n", fuse_count);
     for (size_t row = 0u; row < row_count; ++row) {
         size_t first = rows[row].first_fuse;

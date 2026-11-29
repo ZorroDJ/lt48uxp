@@ -1,7 +1,7 @@
 #include <labtool48/labtool48.h>
 
 const char *lt48_version_string(void) {
-    return "0.1.0";
+    return "0.7.8";
 }
 
 const char *lt48_status_string(lt48_status status) {

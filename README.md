@@ -1,110 +1,124 @@
 <p align="center">
-  <img src="custom/Free48.png" alt="Free48 — LabTool-48/48UXP programmer" width="240">
+  <img src="custom/Free48.png" alt="Free48" width="240">
 </p>
 
-# LT48UXP with some fixes
+# Free48 0.7.8
 
-This is a small fork with some fixes/enhancements of [lt48uxp](https://github.com/ashurbanipal-labs/lt48uxp) by vtp, a 100% Linux ground-up software for the well-known LabTool48. Here are the changes:
+Free48 is a Linux programmer application for **LabTool-48 and LabTool-48UXP**,
+maintained by **ZorroDJ, Northern Italy**. It started as a collection of patches
+to [LT48UXP](https://github.com/ashurbanipal-labs/lt48uxp), the native C/GTK
+project written by **Ashurbanipal Labs**, and now adds classic and bidirectional
+parallel-port support alongside USB.
 
-- e57a9df - Complete native source and accept AEC 14.40 variant (5 files, +103/−1)
+**[Download published packages from Releases](https://github.com/ZorroDJ/lt48uxp/releases)**
+· [Build from source](#build-from-source)
+· [Upstream LT48UXP](https://github.com/ashurbanipal-labs/lt48uxp)
 
-Restores the missing core.c and exempts it from the core-dump pattern; recognizes the alternative AEC 14.40 EXE; accepts the FX2 AEC 1.14 firmware; computes the source profile once per installation.
+This is an **open hardware-testing beta**. In particular, owners of classic
+LabTool-48 2.x programmers are invited to try devices supported by Free48's
+current source engines but missing from the old Windows software. There is no
+two-EPROM test whitelist: read, program and electrical erase use the selected
+device's available source-defined operations on either parallel transport.
 
-- c2d3167 - Remember file dialog directory and clarify read preparation (1 file, +75/−1)
+## What Free48 adds
 
-Saves the last dialog directory to dialogs.ini with a fallback to the home directory; changes the label of the read preparation phase.
+- **USB LabTool-48UXP**, **parallel-only LabTool-48 firmware 2.20** through
+  the classic nibble protocol, and **LabTool-48UXP firmware 4.10** through
+  bidirectional byte/SPP parallel transfers.
+- Parallel discovery tries **bidirectional first, then nibble**, reads the
+  actual programmer identity and selects the detected transport.
+- Source-bound parallel READ uses the shared device-plan engine. Results are
+  retained in the device buffer; use **Save** to keep an image. An existing
+  output file does not block the parallel READ or get silently overwritten.
+- Keyboard-friendly device selection: focus starts in the device-name field;
+  double-clicking a result confirms it and closes the selector.
+- A project-authored USB identity applet that preserves the monitor's internal
+  RAM and registers, avoiding corruption of subsequent device operations.
+- Free48 branding and About dialog, plus the earlier file-dialog, last-device,
+  catalogue caching and AEC 14.40 source-profile improvements.
 
-- b9c2d36 - Clarify prepared read status wording (1 file, +1/−1)
+Parallel hardware checks include complete 27128/27512 READ comparisons against
+independent known-good images. This does **not** mean every catalogue entry or
+operation has been physically qualified. The parallel GUI exposes operations
+admitted by the selected source and device, including **Program** and **Erase**
+where those operations exist. Parallel READ has been checked on hardware;
+parallel programming/erasure still requires hardware qualification. Operation
+availability remains specific to the selected device and resource version.
+UV EPROMs such as 27128/27512 cannot be electrically erased by software.
+See [supported devices](docs/SUPPORTED_DEVICES.md) for the inherited engine
+coverage and per-entry qualification attributes.
 
-Rewords the message in "READY and plan prepared; no USB opened yet".
+## Install the `.deb`
 
-- 479c573 - Remember and restore the last selected device (1 file, +88/−7)
-
-Saves database/vendor/chip name to dialogs.ini and re-selects it on restart only if unambiguous.
-
-- 1e565bf - Support AEC 14.40 resources with audited 13.10 engines
-
-Maps recognized AEC 14.40 resource digests to their audited 13.10 counterparts. This enables complete operations for additional devices in a private 14.40 database without mixing resource files.
-
-- 03b465b, f7dd6b9 - Make catalogue indexing reusable and responsive
-
-Reuses the index across equivalent builds, avoids hashing the same REZ file for every device, and shows indexing progress. Stale database paths are removed from the selector. A cold index still takes time; subsequent searches use the cached result.
-
-- 2b2cc8f - Add a GNOME/Wayland application icon
-
-Installs and references the Free48 SVG icon instead of the default application icon.
-
-- c2b42aa, ad0ea3d, b1cb1c0, d3e2102, e1b338f - Improve reader identity and operation reports
-
-Reads the reader's model and firmware version from its live monitor instead of inferring firmware from USB descriptors. Records live identity in operation reports while keeping offline planned reports free of stale reader data. Earlier report versions remain readable.
-
-- 6e0d246 - Use a source-built ZAPPLET by default
-
-Bundles the project's 8051 ASM, verified 414-byte binary and LTID/LTRS protocol specification. The default build displays only the live reader model and firmware version; it does not request a serial number. The original U62 serial-reading path remains available with `-DORIGINAL_IDENTITY_APPLET=ON` and an independently supplied, verified original applet. No original vendor applet is bundled.
-
-And now, keep on with the original README...
-
-# LT48UXP — independent Linux programmer software
-
-Build **0.1.0-test.20261124.1**, Ubuntu **26.04 amd64**. Limited-test prerelease.
-This repository now includes the project's native C library, CLI, GTK 4 GUI,
-authored NewDeviceLib and a standalone CMake build. The existing `fpga-idle/`
-project-generated Verilog study is retained.
-
-**No original vendor software, databases, firmware or imported private caches
-are supplied.** Obtain your own matching resources separately. The source publication omission from the previous release is corrected; `core.c` is now tracked and packaging checks source completeness. Packages are available under [Releases](https://github.com/ashurbanipal-labs/lt48uxp/releases).
-
-## Install the Ubuntu package
-
-Download `lt48uxp_0.1.0-test.20261124.1_amd64.deb`, then:
+Download `free48_0.7.8_amd64.deb` from the
+[Free48 release page](https://github.com/ZorroDJ/lt48uxp/releases), then run:
 
 ```bash
-sudo apt install ./lt48uxp_0.1.0-test.20261124.1_amd64.deb
+sudo apt install ./free48_0.7.8_amd64.deb
 ```
 
 Launch **Free48** from the application menu, or run `labtool48-gtk`.
-Run it as your normal desktop user. The package installs a udev rule; reconnect
-USB after installation. On a remotely logged-in/non-desktop session, check device
-permissions rather than running the GUI as root. Uninstall with:
+The CLI keeps its existing name, `labtool48`, for compatibility with scripts.
+
+The candidate binaries are built on **Ubuntu 26.10 amd64**. Their runtime
+dependencies are derived from the actual ELF binaries and declared in the
+package. They are not advertised as compatible with older Ubuntu versions or
+other architectures; build from source there with GTK **4.10 or newer**.
+
+The `free48` package replaces `lt48uxp`, since both install the same executable
+and library paths. It installs USB udev rules; reconnect the programmer after
+installation and run the application as your normal desktop user.
+
+To uninstall:
 
 ```bash
-sudo apt remove lt48uxp
+sudo apt remove free48
 ```
 
-This binary is built on Ubuntu 26.04 and is not claimed compatible with 24.04,
-22.04 or other architectures. Use the source build for other environments.
-Dependencies are declared by the `.deb` and resolved by apt.
+### Parallel-port access
 
-## Extract-and-run alternative
-
-Extract `lt48uxp-0.1.0-test.20261124.1-ubuntu26.04-amd64.tar.gz`, enter its
-`lt48uxp` directory, install runtime dependencies and run:
+Free48 uses Linux `ppdev` (`/dev/parportN`). If your distribution assigns the
+device to group `lp`, give your desktop user access with:
 
 ```bash
-sudo apt install libgtk-4-1 libusb-1.0-0
-./start-lt48uxp
-./lt48-cli version --json
+sudo usermod -aG lp "$USER"
 ```
 
-Keep `bin`, `lib` and `share` together. For USB access with the tar package:
+Log out and back in for group membership to take effect. Free48 reports missing
+permissions in its machine selector. Connect the programmer to a real supported
+parallel port; ordinary USB-to-printer adapters are not equivalent.
+
+### Portable archive
+
+An extract-and-run archive is also generated, named
+`free48-0.7.8-ubuntu26.10-amd64.tar.gz` for the Ubuntu 26.10 build:
+
+```bash
+tar -xzf free48-0.7.8-ubuntu26.10-amd64.tar.gz
+cd free48
+./start-free48
+./free48-cli version --json
+```
+
+Install the runtime dependencies listed in `BUILD-INFO.json`, and keep `bin`,
+`lib` and `share` together. For USB access without the `.deb`:
 
 ```bash
 sudo install -m 0644 lib/udev/rules.d/70-labtool48.rules /etc/udev/rules.d/70-labtool48.rules
 sudo udevadm control --reload-rules
 ```
 
-Reconnect USB afterwards. The tar package needs no system-wide application install.
+Reconnect USB afterwards. Compare downloads with the release's `SHA256SUMS`.
 
-## Import your own device resources
+## Supply your own device resources
+
+**Original vendor databases, Windows executables, USB firmware, vendor FPGA
+bitstreams and private caches are not included.**
 
 Use **Manage Device Databases** to import a complete matching extracted vendor
-installation, or select an existing verified private cache. `.rez` is read
-directly; no JSON conversion or Windows VM is required. Dataman 13.10 is the
-main supported baseline, with additional source-specific AEC support. Files
-from different versions must not be mixed. The application does not unpack
-Windows installers. See [Importing devices](docs/IMPORTING-DEVICES.md).
-
-CLI example (use `./lt48-cli` instead of `labtool48` with the tar package):
+installation, or select an existing verified private cache. `.rez` files are read
+directly; no JSON conversion or Windows VM is needed. Keep files from each
+resource version together. The application does not unpack Windows installers.
 
 ```bash
 labtool48 cache import /path/to/definitions /path/to/new-private-cache \
@@ -112,11 +126,8 @@ labtool48 cache import /path/to/definitions /path/to/new-private-cache \
 labtool48 cache verify /path/to/new-private-cache
 ```
 
-The runtime source must contain a recognized original executable or verified
-idle-FPGA object. USB-bridge firmware is also bring-your-own: use **Import FX2
-HEX…** in programmer controls. Firmware must pass native validation; a matching
-filename is insufficient. Importing a database does not itself load USB firmware.
-
+USB-bridge firmware must also be supplied and validated separately through
+**Import FX2 HEX…**. Importing a database does not load that firmware.
 Optional startup overrides:
 
 ```bash
@@ -124,92 +135,80 @@ LABTOOL48_INSTALLATION=/path/to/private-cache labtool48-gtk
 LABTOOL48_FX2_FIRMWARE=/path/to/verified-fx2.hex labtool48-gtk
 ```
 
-Only the selected source's admitted native operations are executable. Seeing a
-device in **All** does not establish support. **Supported** filters by native
-admission; changing resource versions can change availability. NewDeviceLib
-1.0.710 accompanies this build. The published support union is 15,768 entries
-across sources, not 15,768 hardware-tested physical parts. Consult
-[Supported devices](docs/SUPPORTED_DEVICES.md) and per-entry audit/HW attributes.
+See [importing devices](docs/IMPORTING-DEVICES.md) for source-profile details.
+The **Supported** filter describes admitted native operations, not a guarantee
+that every physical chip has been tested.
 
 ## Build from source
 
 ```bash
 sudo apt install build-essential cmake pkg-config libgtk-4-dev libusb-1.0-0-dev
-cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr/local -DCMAKE_INSTALL_LIBDIR=lib
-cmake --build build -j2
-sudo cmake --install build
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release \
+  -DCMAKE_INSTALL_PREFIX=/usr/local -DCMAKE_INSTALL_LIBDIR=lib
+cmake --build build --parallel 2
+ctest --test-dir build --output-on-failure
+sudo cmake --install build --component Unspecified
 sudo ldconfig
 labtool48-gtk
 ```
 
-GTK 4.10 or newer is required by the GUI APIs. The CLI and underlying operation
-owners are native C. Python, Ghidra and the Windows VM are not runtime/build
-requirements. The standalone CMake build excludes the private research harnesses.
-Run `ctest --test-dir build --output-on-failure` for the included offline
-package diagnostics. To rebuild the .deb and tar assets, install `python3` and
-`dpkg-dev`, then run `python3 packaging/build-packages.py`.
+For a user-local install, choose a prefix such as
+`-DCMAKE_INSTALL_PREFIX="$HOME/.local/opt/free48"`, omit `sudo`, and launch
+`"$HOME/.local/opt/free48/bin/labtool48-gtk"`.
 
-Manifest-declared project-created library resources are checked by SHA-256
-while configuring. SOURCE-PROVENANCE.json records the production export inputs.
+The normal build uses native C, GTK 4 and libusb. No Windows VM, Ghidra or 8051
+assembler is required. The authored identity applet includes its assembly,
+binary and optional `as31` rebuild instructions in
+[`c/applets/identity`](c/applets/identity/README.md).
 
-To inspect that library without a programmer:
+To generate packages without installing them on the build host:
 
 ```bash
-labtool48 new-device-lib validate /usr/local/share/labtool48/NewDeviceLib --json
+sudo apt install python3 dpkg-dev
+python3 packaging/build-packages.py
 ```
 
-## Changes and qualification limits
+The script uses a separate `build-package/` directory and writes the `.deb`,
+portable archive, `SHA256SUMS` and `PACKAGE-CHECKS.json` to `dist/`. It builds,
+runs the offline tests, validates the installed library and checks the contents
+of the finished `.deb`. Packaging performs no programmer operations.
 
-This release includes the recent contributor maintenance fixes and GUI work:
-nonblocking progress polling, full-image editor navigation and edit guards,
-retained catalogue parsing and a persistent support/filter index. See the
-[GUI audit](docs/GUI_OPERATIONS_AUDIT.md). The three GUI fixes passed offline
-regressions including 116 real prepare/dispatch cases stopped before USB.
-The originally reported physical-session “not responding” warning still needs
-live confirmation. First catalogue indexing after a source/build change can
-still take time; later searches reuse the cached index.
+## Diagnostics and documentation
 
-Most supported entries are qualified by original-workflow audit and simulation,
-not individual hardware testing. Inspect adapter requirements, voltage and
-operation availability before using a valuable part. Operation-specific
-limitations remain visible; publication does not waive them. Test only devices
-whose contents you may alter. [Testing/reporting guide](docs/TESTING.md).
+**Diagnostics → Self Test** provides echo, LED and empty-socket digital tests.
+Remove every chip and adapter before running the empty-socket test. Full
+parallel pin-test regression remains pending; successful digital readback does
+not measure analogue voltages or prove socket/fixture continuity.
 
-The packages contain no vendor `.rez`, Windows executable, USB firmware, vendor
-FPGA bitstream or private imported object. The shipped applet binaries are a
-38-byte routine and the 414-byte identity ZAPPLET authored in this project;
-their assembly and build/check tools are included.
-No license for vendor material is conveyed. No additional open-source license
-is selected by this publication; dependency licenses continue to apply.
+**Help → Help Topics (F1)** follows the active GTK light/dark theme and opens
+without automatically selecting and highlighting the whole help text.
 
-## Why “ashurbanipal-labs”?
+### Help test the beta
 
-The name refers to the [Library of Ashurbanipal](https://en.wikipedia.org/wiki/Library_of_Ashurbanipal),
-the ancient collection of cuneiform clay tablets at Nineveh. Think of those
-tablets as an early kind of **ROM-code**: information encoded into a physical
-medium, retained without power, and readable long after its creators were gone.
-Their contents were texts rather than executable instructions, but the
-preservation principle is familiar to anyone reading an old ROM.
+Please [report bugs](https://github.com/ZorroDJ/lt48uxp/issues) with the Free48
+version, programmer model/firmware, USB or parallel transport, selected device,
+adapter, database/source version, requested operation and exact error/cleanup
+result. Mention whether readback agrees with an independent known-good image.
+Include a sanitized execution report when available; private ROM dumps and
+vendor files are not required for a public issue.
 
-This project carries that idea into electronics: recover the knowledge,
-document how it works, and keep older equipment readable and useful. The
-repository name `lt48uxp` identifies the programmer it supports.
+- [Hardware self-test](docs/HARDWARE_SELF_TEST.md)
+- [Socket contact checking](docs/SOCKET_CONTACT_CHECK.md)
+- [Testing and reporting](docs/TESTING.md)
+- [Version history](VERSION_HISTORY.md)
 
-## Contact checks and hardware diagnostics
+## Credits
 
-Socket contact checking is enabled by default before normal GUI device
-operations. A failed check blocks dispatch. **Options → Socket contact check…**
-provides an explicit session-only fixture override. Existing alternate contact
-routes may require reimporting your complete original runtime into a new cache
-so the exact verified dispatcher can be extracted. No vendor payload is bundled.
-See [contact checking](docs/SOCKET_CONTACT_CHECK.md).
+<p align="center">
+  <img src="custom/Laboratorio di Ashurbanipal.png" alt="Ashurbanipal Labs" width="160">
+</p>
 
-**Diagnostics → Self Test** provides communication echo, empty-socket digital
-and LED tests. Remove every chip/adapter/fixture and confirm the empty socket
-before the digital test. Live qualification passed 260 echo comparisons and
-672 digital pin comparisons; cleanup completed. Digital readback does not
-certify external contact continuity or analogue voltage/current behavior.
-RAM, fixture, DAC measurement and fault-protection testing remain deferred.
-See [self-test instructions and limits](docs/HARDWARE_SELF_TEST.md).
+Free48 is based on **LT48UXP by Ashurbanipal Labs**. The original native engine,
+device-library work and reverse engineering remain the foundation of this fork.
+For the upstream project and its detailed documentation, visit
+[Ashurbanipal Labs](https://github.com/ashurbanipal-labs/lt48uxp).
 
-See [version history](VERSION_HISTORY.md) for release changes and known limits.
+For the wider reverse-engineering effort, see the
+[EEVblog discussion](https://www.eevblog.com/forum/reviews/chipmaster-6000-aka-labtool-48-dataman-48-48lv-48xp-teardown-a-request/?all).
+Original project notices and attributions are retained; no license for vendor
+materials is conveyed by Free48.

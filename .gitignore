@@ -15,6 +15,7 @@
 **/objects/
 *.rep
 *.log
+*.report.json
 core
 core.*
 !/c/src/core.c
@@ -27,3 +28,4 @@ core.*
 /custom/*
 !/custom/Free48.png
 !/custom/Free48.svg
+!/custom/Laboratorio di Ashurbanipal.png

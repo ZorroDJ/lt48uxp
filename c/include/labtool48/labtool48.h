@@ -2264,6 +2264,11 @@ LT48_API lt48_status lt48_parallel_read_device(
     unsigned timeout_ms, unsigned char *out_data, size_t capacity,
     lt48_m37_snapshot_read_execution_result *out_result
 );
+/* Set before starting an operation. Called synchronously on its worker thread;
+ * GUI observers must publish a snapshot and leave widget access to the UI. */
+LT48_API lt48_status lt48_parallel_set_progress_observer(
+    lt48_parallel_port *port, lt48_transport_progress_fn progress, void *context
+);
 LT48_API lt48_status lt48_parallel_read_device_kind(
     lt48_parallel_port *port, const lt48_installation *installation,
     size_t device_index, unsigned kind, uint32_t start, uint32_t length,

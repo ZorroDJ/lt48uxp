@@ -5,7 +5,7 @@ build/full.bin: identity48_applet.asm
 	$(AS31) -Fbin -O$@ $<
 
 build/identity48_applet.bin: build/full.bin tools/slice.py
-	python3 tools/slice.py $< $@ 0xB000 0xB19E
+	python3 tools/slice.py $< $@ 0xB000 0xB275
 
 verify: build/identity48_applet.bin
 	cmp build/identity48_applet.bin identity48_applet.bin

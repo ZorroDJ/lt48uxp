@@ -5,7 +5,29 @@ Vendor databases, Windows executables, USB firmware and vendor FPGA/app-let
 payloads remain bring-your-own. Device counts include aliases/package variants;
 audit qualification does not mean every device was physically tested.
 
-## 0.1.0-test.20261124.1 — 2026-11-24
+## Free48 0.7.8 — 2026-11-29 (open beta)
+
+- Free48 branding, About dialog, project links and upstream attribution.
+- Classic 2.20 nibble and UXP 4.10 bidirectional byte/SPP parallel discovery,
+  using the shared source-bound device READ plans.
+- Parallel READ retains the device buffer and reports real transaction and
+  cleanup progress; existing output files no longer block the acquisition.
+- Device-name focus and double-click acceptance in device selection.
+- Help/F1 follows the active light/dark theme without automatic text highlighting.
+- Parallel Program/Erase use the same per-device source admission as USB,
+  rather than a blanket READ-only UI restriction.
+- Correct byte-stream grants and initial EPROM sample, plus cleanup bookkeeping
+  and the CLI's post-read device-name lifetime.
+- Identity ZAPPLET preserves monitor IRAM and registers before returning,
+  fixing USB READ corruption after reader identification.
+- Project-only `free48` Debian package and portable archive, with generated
+  dependency/build metadata and extraction checks.
+
+The local candidate is built for Ubuntu 26.10 amd64. Hardware READ results do
+not imply qualification of every chip or operation; parallel Program/Erase
+hardware qualification and full parallel digital-pin regression remain pending.
+
+## 0.1.0-test.20261124.1 — 2026-11-24 (upstream)
 
 ### Added
 

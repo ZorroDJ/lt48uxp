@@ -75,7 +75,7 @@ int main(void) {
 #else
 typedef struct mock_monitor {
     unsigned char response[9u + 65u + 3u];
-    unsigned char upload[6u + 414u];
+    unsigned char upload[6u + 629u];
     unsigned char request[9u];
     size_t payload_size;
     size_t upload_size;
@@ -141,7 +141,7 @@ static lt48_status mock_bulk(void *context, uint8_t endpoint,
                 mock->upload_size < sizeof(mock->upload)) {
                 mock->upload[mock->upload_size++] = data[1];
                 if (mock->upload_size == sizeof(mock->upload)) {
-                    assert(memcmp(mock->upload, "\xaa\x55\x00\xb0\x9d\x01", 6u) == 0);
+                    assert(memcmp(mock->upload, "\xaa\x55\x00\xb0\x74\x02", 6u) == 0);
                 }
             } else if (mock->command == 0x3bu && mock->execute_args < 4u) {
                 const unsigned char args[] = {0xaa,0x55,0x00,0xb0};

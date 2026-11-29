@@ -1100,7 +1100,6 @@ static int parallel_read_device_command(int argc, char **argv) {
     if(status==LT48_OK)status=lt48_parallel_read_device(port,installation,
         index,start,length,timeout,image,length,&result);
     lt48_parallel_close(port);
-    lt48_installation_close(installation);
     if(status==LT48_OK)status=write_new_file(output,image,length);
     if(status!=LT48_OK){
         if(result.finalization_phase_count==0u)
@@ -1113,12 +1112,13 @@ static int parallel_read_device_command(int argc, char **argv) {
                 lt48_status_string(result.operation_status),
                 lt48_status_string(result.finalization_status));
         free(image);
+        lt48_installation_close(installation);
         return status==LT48_SAFETY_REJECTED?4:6;
     }
     lt48_sha256(image,length,digest);
     free(image);
     if(json){
-        fputs("{\"schema\":1,\"transport\":\"parallel-status-nibble\","
+        fputs("{\"schema\":1,\"transport\":\"parallel\","
               "\"vendor\":",stdout);print_json_string(spec.catalogue.vendor);
         fputs(",\"device\":",stdout);
         print_json_string((const char *)spec.catalogue.device_name);
@@ -1129,12 +1129,13 @@ static int parallel_read_device_command(int argc, char **argv) {
         fputs("\",\"catalogue_id_verified\":false,"
               "\"socket_powered_off\":true,\"monitor_restored\":true}\n",stdout);
     }else{
-        printf("LabTool-48 2.20 parallel %s:%s READ: %u bytes at %u saved to %s\nSHA-256: ",
+        printf("LabTool parallel %s:%s READ: %u bytes at %u saved to %s\nSHA-256: ",
             spec.catalogue.vendor,(const char *)spec.catalogue.device_name,
             length,start,output);
         print_hex(digest,sizeof(digest));
         puts("\nsource cleanup, reset, idle FPGA and monitor check passed");
     }
+    lt48_installation_close(installation);
     return 0;
 }
 

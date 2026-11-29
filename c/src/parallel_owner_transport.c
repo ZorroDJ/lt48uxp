@@ -78,7 +78,7 @@ static lt48_status receive_bytes(lt48_parallel_owner_transport *s,
     return status;
 }
 
-static lt48_status transport_write(void *context,uint8_t endpoint,
+static lt48_status transport_write_impl(void *context,uint8_t endpoint,
     const unsigned char *data,size_t size,size_t *out_transferred) {
     lt48_parallel_owner_transport *s=context;
     lt48_status status=LT48_OK;
@@ -109,17 +109,36 @@ static lt48_status transport_write(void *context,uint8_t endpoint,
     case 0x02: case 0x04:
         if(size<2u)return LT48_FORMAT_ERROR;
         ack(s);
-        status=receive_byte(s,s->reply+2);
+        if(s->byte_mode && data[0]==0x04u)
+            status=send_payload(s,data[1]);
+        if(status==LT48_OK)status=receive_byte(s,s->reply+2);
         break;
     case 0x05: case 0x0f:
         if(size<3u || word(data+1)>size-3u)return LT48_FORMAT_ERROR;
         status=send_bytes(s,data+3,word(data+1));
         if(status==LT48_OK)ack(s);
         break;
-    case 0x0e: case 0x06: case 0x42:
+    case 0x06:
+        if(s->byte_mode){
+            if(size<3u || word(data+1)>size-3u)return LT48_FORMAT_ERROR;
+            for(size_t i=0;i<word(data+1) && status==LT48_OK;i++)
+                status=send_payload(s,data[3u+i]);
+            if(status==LT48_OK)ack(s);
+            break;
+        }
+        /* Preserve the legacy nibble mapping until independently audited. */
+        /* fall through */
+    case 0x0e: case 0x42:
         if(size<3u || word(data+1)>s->packet_size)return LT48_FORMAT_ERROR;
         memset(s->reply,0,s->packet_size);
-        status=receive_bytes(s,s->reply,word(data+1));
+        if(s->byte_mode){
+            for(size_t i=0;i<word(data+1) && status==LT48_OK;i++){
+                if(data[0]==0x0eu)status=send_payload(s,s->command_byte);
+                if(status==LT48_OK)status=receive_byte(s,s->reply+i);
+                if(status==LT48_OK && data[0]==0x42u)
+                    status=send_byte(s,s->command_byte);
+            }
+        }else status=receive_bytes(s,s->reply,word(data+1));
         if(status==LT48_OK)s->reply_size=s->packet_size;
         break;
     case 0x0d: case 0x03:
@@ -195,9 +214,14 @@ static lt48_status transport_write(void *context,uint8_t endpoint,
         if(!s->reply_size)ack(s);
         break;
     case 0x40:
-        /* FX2 indicator opcode: 2.20 monitor command 40 takes its mask as
-         * the following data byte and returns no monitor byte. */
+        /* FX2 opcode 40 is data-write/read, not resident command 40 (LED).
+         * Resident LED commands arrive inside controller-write packets. */
         if(size<2u)return LT48_FORMAT_ERROR;
+        if(s->byte_mode){
+            status=send_payload(s,data[1]);
+            if(status==LT48_OK){ack(s);status=receive_byte(s,s->reply+2);}
+            break;
+        }
         status=send_byte(s,0x40u);
         if(status==LT48_OK)status=send_payload(s,data[1]);
         if(status==LT48_OK)ack(s);
@@ -227,7 +251,7 @@ static lt48_status transport_write(void *context,uint8_t endpoint,
     return status;
 }
 
-static lt48_status transport_read(void *context,uint8_t endpoint,
+static lt48_status transport_read_impl(void *context,uint8_t endpoint,
     unsigned char *data,size_t size,size_t *out_transferred) {
     lt48_parallel_owner_transport *s=context;
     if(s==NULL || data==NULL || out_transferred==NULL || endpoint!=0x88u ||
@@ -237,7 +261,17 @@ static lt48_status transport_read(void *context,uint8_t endpoint,
         if(size!=s->bulk_remaining)return LT48_PROTOCOL_ERROR;
         lt48_status status=LT48_OK;
         for(size_t i=0;i<size && status==LT48_OK;i++){
-            if(s->ttl_bulk){
+            if(s->byte_mode){
+                /* LTKPB byte transport: grant each transfer on the data
+                 * strobe, then sample the bidirectional data register.
+                 * Never call a status-nibble primitive on an identified UXP. */
+                status=s->ttl_bulk ?
+                    (s->ttl_reads==0u ? LT48_OK :
+                     send_payload(s,s->command_byte)) :
+                    send_byte(s,s->command_byte);
+                if(status==LT48_OK)status=receive_byte(s,data+i);
+                if(status==LT48_OK && s->ttl_bulk)++s->ttl_reads;
+            }else if(s->ttl_bulk){
                 /* The classic W53 applet presents byte zero before the first
                  * TTL clock. Pulsing before it yielded exactly golden[1:].
                  * Keep this state across all 0x46 block boundaries. */
@@ -273,6 +307,31 @@ static lt48_status transport_read(void *context,uint8_t endpoint,
     return LT48_OK;
 }
 
+static void discard_failed_byte_transfer(lt48_parallel_owner_transport *s) {
+    if(s==NULL || !s->byte_mode)return;
+    /* A failed read must not leave a synthetic reply or bulk reservation
+     * blocking the independent cleanup session. This clears host bookkeeping,
+     * not the physical error: cleanup still has to succeed on the wire. */
+    s->reply_size=0u;
+    s->bulk_remaining=0u;
+    s->stage_remaining=0u;
+    s->upgrade_packet_size=0;
+}
+
+static lt48_status transport_write(void *context,uint8_t endpoint,
+    const unsigned char *data,size_t size,size_t *out_transferred) {
+    lt48_status status=transport_write_impl(context,endpoint,data,size,out_transferred);
+    if(status!=LT48_OK)discard_failed_byte_transfer(context);
+    return status;
+}
+
+static lt48_status transport_read(void *context,uint8_t endpoint,
+    unsigned char *data,size_t size,size_t *out_transferred) {
+    lt48_status status=transport_read_impl(context,endpoint,data,size,out_transferred);
+    if(status!=LT48_OK)discard_failed_byte_transfer(context);
+    return status;
+}
+
 lt48_status lt48_parallel_owner_transport_open_mode(
     lt48_parallel_port *port,int byte_mode,unsigned timeout_ms,
     lt48_parallel_owner_transport **out_transport
@@ -296,9 +355,17 @@ lt48_status lt48_parallel_owner_transport_open(
                                                    out_transport);
 }
 
+static void transport_progress(void *context,lt48_execution_stage stage,
+    size_t completed,size_t total,unsigned phase,size_t index,size_t count) {
+    lt48_parallel_owner_transport *s=context;
+    lt48_parallel_progress_publish_internal(s->port,stage,completed,total,
+                                            phase,index,count);
+}
+
 const lt48_protocol_transport *lt48_parallel_owner_transport_api(void) {
     static const lt48_protocol_transport api={
-        .write=transport_write,.read=transport_read
+        .write=transport_write,.read=transport_read,
+        .progress=transport_progress,.progress_stage=LT48_EXECUTION_READ_OPERATION
     };
     return &api;
 }
@@ -373,13 +440,23 @@ static lt48_status send_reset_kind(lt48_parallel_port *port,unsigned kind,
 
 static lt48_status physical_finalization(lt48_parallel_port *port,
     unsigned kind,const unsigned char *idle,unsigned timeout_ms,int reidentify) {
+    lt48_parallel_progress_publish_internal(port,LT48_EXECUTION_READ_RECOVERY,
+        0u,3u,LT48_M37_CLEANUP_DEVICE_RESET,0u,3u);
     lt48_status status=reidentify?identify_kind(port,kind,timeout_ms):LT48_OK;
     if(status==LT48_OK)status=send_reset_kind(port,kind,timeout_ms);
     if(status==LT48_OK)status=identify_kind(port,kind,timeout_ms);
-    if(status==LT48_OK)status=(kind==LT48_PARALLEL_KIND_UXP_BYTE?
-        lt48_parallel_byte_driver_fpga(port,idle,2778u,timeout_ms):
-        lt48_parallel_monitor_driver_fpga(port,idle,2778u,timeout_ms));
-    if(status==LT48_OK)status=identify_kind(port,kind,timeout_ms);
+    if(status==LT48_OK){
+        lt48_parallel_progress_publish_internal(port,LT48_EXECUTION_READ_RECOVERY,
+            1u,3u,LT48_M37_CLEANUP_RESTORE_IDLE_DATA,1u,3u);
+        status=(kind==LT48_PARALLEL_KIND_UXP_BYTE?
+            lt48_parallel_byte_driver_fpga(port,idle,2778u,timeout_ms):
+            lt48_parallel_monitor_driver_fpga(port,idle,2778u,timeout_ms));
+    }
+    if(status==LT48_OK){
+        lt48_parallel_progress_publish_internal(port,LT48_EXECUTION_READ_RECOVERY,
+            2u,3u,LT48_M37_CLEANUP_FINALIZE_CONTROLLER,2u,3u);
+        status=identify_kind(port,kind,timeout_ms);
+    }
     return status;
 }
 
@@ -405,6 +482,8 @@ static lt48_status parallel_read_device(
        out_result==NULL || !length || capacity<length || timeout_ms==0u ||
        timeout_ms>60000u)return LT48_INVALID_ARGUMENT;
     memset(out_result,0,sizeof(*out_result));
+    lt48_parallel_progress_publish_internal(port,LT48_EXECUTION_READ_OPERATION,
+        0u,0u,0u,0u,0u);
     if(selected>=lt48_installation_device_count(installation))
         return LT48_NOT_FOUND;
     status=lt48_m37_resources_open(installation,selected,&resources);
@@ -442,6 +521,10 @@ static lt48_status parallel_read_device(
     if(status==LT48_OK && (read_start!=start || read_size!=length))
         status=LT48_PROTOCOL_ERROR;
     if(status==LT48_OK)memcpy(out_data,read_data,read_size);
+    if(status==LT48_OK)
+        lt48_parallel_progress_publish_internal(port,LT48_EXECUTION_COMPLETE,
+            out_result->operation_completed_transactions,
+            lt48_protocol_plan_transaction_count(plan),0u,0u,0u);
     lt48_parallel_owner_transport_close(bridge);
     lt48_m37_read_collector_close(collector);
     lt48_protocol_plan_close(plan);

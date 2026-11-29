@@ -2,6 +2,63 @@
 ; Load B000. Request, AA55 and response use only EPP C800 with P3.2 wait.
     .ORG 0xb000
 ENTRY:
+    ; The monitor owns IRAM 00..2f (register banks, pin/voltage shadows).
+    ; Boot places the stack above this range. Preserve it before using any
+    ; scratch byte: a correct banner must not corrupt the next chip operation.
+    push acc
+    push b
+    push dpl
+    push dph
+    push psw
+    push 0x00
+    push 0x01
+    push 0x02
+    push 0x03
+    push 0x04
+    push 0x05
+    push 0x06
+    push 0x07
+    push 0x08
+    push 0x09
+    push 0x0a
+    push 0x0b
+    push 0x0c
+    push 0x0d
+    push 0x0e
+    push 0x0f
+    push 0x10
+    push 0x11
+    push 0x12
+    push 0x13
+    push 0x14
+    push 0x15
+    push 0x16
+    push 0x17
+    push 0x18
+    push 0x19
+    push 0x1a
+    push 0x1b
+    push 0x1c
+    push 0x1d
+    push 0x1e
+    push 0x1f
+    push 0x20
+    push 0x21
+    push 0x22
+    push 0x23
+    push 0x24
+    push 0x25
+    push 0x26
+    push 0x27
+    push 0x28
+    push 0x29
+    push 0x2a
+    push 0x2b
+    push 0x2c
+    push 0x2d
+    push 0x2e
+    push 0x2f
+    mov psw, #0x00
     mov r6, #0x09
     mov r0, #0x20
 READ_REQ:
@@ -137,6 +194,59 @@ SEND_TAIL:
     lcall EMIT_RAW
     mov a, #0x5a
     lcall EMIT_RAW
+    pop 0x2f
+    pop 0x2e
+    pop 0x2d
+    pop 0x2c
+    pop 0x2b
+    pop 0x2a
+    pop 0x29
+    pop 0x28
+    pop 0x27
+    pop 0x26
+    pop 0x25
+    pop 0x24
+    pop 0x23
+    pop 0x22
+    pop 0x21
+    pop 0x20
+    pop 0x1f
+    pop 0x1e
+    pop 0x1d
+    pop 0x1c
+    pop 0x1b
+    pop 0x1a
+    pop 0x19
+    pop 0x18
+    pop 0x17
+    pop 0x16
+    pop 0x15
+    pop 0x14
+    pop 0x13
+    pop 0x12
+    pop 0x11
+    pop 0x10
+    pop 0x0f
+    pop 0x0e
+    pop 0x0d
+    pop 0x0c
+    pop 0x0b
+    pop 0x0a
+    pop 0x09
+    pop 0x08
+    pop 0x07
+    pop 0x06
+    pop 0x05
+    pop 0x04
+    pop 0x03
+    pop 0x02
+    pop 0x01
+    pop 0x00
+    pop psw
+    pop dph
+    pop dpl
+    pop b
+    pop acc
     ret
 
 SEND_HEADER:

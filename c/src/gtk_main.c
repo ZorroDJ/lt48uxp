@@ -15172,7 +15172,7 @@ static void shell_action(
     if (strcmp(name, "about") == 0) {
         GtkWidget *about = gtk_about_dialog_new();
         gtk_about_dialog_set_program_name(GTK_ABOUT_DIALOG(about), "Free48");
-        gtk_about_dialog_set_version(GTK_ABOUT_DIALOG(about), "0.1.0");
+        gtk_about_dialog_set_version(GTK_ABOUT_DIALOG(about), lt48_version_string());
         gtk_about_dialog_set_comments(
             GTK_ABOUT_DIALOG(about),
             "This is Free48, a fork of LT48UXP by ashurbanipal-labs. "

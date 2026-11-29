@@ -21,7 +21,29 @@ struct lt48_parallel_port {
     void *context;
     int legacy_identified;
     int byte_identified;
+    lt48_transport_progress_fn progress;
+    void *progress_context;
 };
+
+lt48_status lt48_parallel_set_progress_observer(
+    lt48_parallel_port *port, lt48_transport_progress_fn progress, void *context
+) {
+    if (port == NULL || (progress == NULL && context != NULL))
+        return LT48_INVALID_ARGUMENT;
+    port->progress = progress;
+    port->progress_context = context;
+    return LT48_OK;
+}
+
+void lt48_parallel_progress_publish_internal(
+    lt48_parallel_port *port, lt48_execution_stage stage,
+    size_t completed, size_t total, unsigned phase,
+    size_t phase_index, size_t phase_count
+) {
+    if (port != NULL && port->progress != NULL)
+        port->progress(port->progress_context, stage, completed, total,
+                       phase, phase_index, phase_count);
+}
 
 static lt48_status wait_status(lt48_parallel_port *port, uint8_t mask,
                                unsigned timeout_ms) {

@@ -185,7 +185,7 @@ static lt48_status read_zapplet_banner(lt48_programmer *p, unsigned timeout,
     unsigned char checksum = 0u;
     lt48_status status;
 
-    if (sizeof(zapplet_code) != 414u) return LT48_FORMAT_ERROR;
+    if (sizeof(zapplet_code) != 629u) return LT48_FORMAT_ERROR;
     memcpy(upload_args + 6u, zapplet_code, sizeof(zapplet_code));
     status = bridge_send_command(p, 0x39u, upload_args,
                                  sizeof(upload_args), timeout);

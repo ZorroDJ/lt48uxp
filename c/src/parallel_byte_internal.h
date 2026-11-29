@@ -44,6 +44,11 @@ lt48_status lt48_parallel_receive_internal(
     lt48_parallel_port *port, unsigned char *data, size_t size,
     unsigned timeout_ms
 );
+void lt48_parallel_progress_publish_internal(
+    lt48_parallel_port *port, lt48_execution_stage stage,
+    size_t completed, size_t total, unsigned phase,
+    size_t phase_index, size_t phase_count
+);
 /* Byte/SPP owner bridge for the XP/UXP parallel interface (9.50 LTKPB). */
 lt48_status lt48_parallel_byte_send_command_internal(
     lt48_parallel_port *port, uint8_t value, unsigned timeout_ms

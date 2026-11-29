@@ -1,16 +1,26 @@
 {
-  "build": "0.1.0-test.20261124.1",
+  "project": "Free48",
+  "version": "0.7.8",
+  "architecture": "amd64",
+  "build_distribution": "Ubuntu 26.10",
   "depends": "libc6 (>= 2.38), libglib2.0-0t64 (>= 2.76.0), libgtk-4-1 (>= 4.12.0), libusb-1.0-0 (>= 2:1.0.16)",
   "checks": [
-    "source build",
-    "offline diagnostics and buffer tests",
-    "staged CLI version",
-    "staged NewDeviceLib manifest validation",
+    "source completeness",
+    "Release build and offline tests",
+    "staged and extracted .deb CLI version",
+    "NewDeviceLib validation",
     "project-only install surface",
-    "portable CLI launcher"
+    "portable CLI launcher",
+    "apt-get simulated installation on build host"
   ],
   "hardware_operations": false,
-  "build_input_git_commit": "861293e",
-  "source_build_origin": "clean Git archive; working-tree-only files unavailable",
-  "vendor_inputs_included": false
+  "gtk_version": "4.24.1",
+  "homepage": "https://github.com/ZorroDJ/lt48uxp",
+  "upstream": "https://github.com/ashurbanipal-labs/lt48uxp",
+  "vendor_inputs_included": false,
+  "local_research_included": false,
+  "artifacts": {
+    "free48_0.7.8_amd64.deb": "832895528f0f23032156478695ec9569bb7163725db8e7477de2093707c3c1ae",
+    "free48-0.7.8-ubuntu26.10-amd64.tar.gz": "eacf491169df7b7b69ca597071c9d78a676dca46b3e8678b071aeccdab74a9a2"
+  }
 }

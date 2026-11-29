@@ -395,6 +395,8 @@ typedef struct app_widgets {
     int close_pending;
     GMutex progress_mutex;
     lt48_programmer *active_programmer;
+    lt48_execution_progress parallel_progress;
+    int parallel_progress_active;
     guint progress_source_id;
     lt48_installation *installation;
     lt48_property_document *operation_option_document;
@@ -1052,6 +1054,7 @@ static void refresh_programmers(GtkButton *button, gpointer user_data);
 static void operation_progress_present(
     app_widgets *widgets, const char *operation, const char *status);
 static void operation_progress_finish(app_widgets *widgets);
+static gboolean poll_read_progress(gpointer user_data);
 static void programmer_initialize(GtkButton *button, gpointer user_data);
 static void inspect_programming_image(
     GtkButton *button, gpointer user_data
@@ -1609,8 +1612,8 @@ static void refresh_operation_dropdown(app_widgets *widgets) {
             support[index].operation == gtk_operation_kinds[index] &&
             support[index].availability == LT48_OPERATION_EXECUTABLE;
         if (widgets->selected_parallel_path != NULL)
-            enabled = widgets->parallel_ready && index == 0u &&
-                parallel_read_available;
+            enabled = widgets->parallel_ready &&
+                ((index == 0u && parallel_read_available) || enabled);
         else if (gtk_operation_kinds[index] == LT48_OPERATION_CONFIGURATION)
             enabled = configuration_editor_available;
         if (gtk_operation_kinds[index] == LT48_OPERATION_PROGRAM)
@@ -9801,6 +9804,16 @@ static void parallel_read_task_free(gpointer data) {
     g_free(request);
 }
 
+static void parallel_read_progress(void *context, lt48_execution_stage stage,
+    size_t completed, size_t total, unsigned phase, size_t index, size_t count) {
+    app_widgets *widgets = context;
+    g_mutex_lock(&widgets->progress_mutex);
+    widgets->parallel_progress = (lt48_execution_progress){
+        stage, completed, total, phase, index, count
+    };
+    g_mutex_unlock(&widgets->progress_mutex);
+}
+
 static void parallel_read_worker(GTask *task, gpointer source_object,
                                  gpointer task_data, GCancellable *cancellable) {
     parallel_read_task *request = task_data;
@@ -9819,6 +9832,8 @@ static void parallel_read_worker(GTask *task, gpointer source_object,
     status = g_cancellable_is_cancelled(cancellable) ? LT48_CANCELLED :
              lt48_installation_open(request->installation, &installation);
     if (status == LT48_OK) status = lt48_parallel_open(request->port, &port);
+    if (status == LT48_OK) status = lt48_parallel_set_progress_observer(
+        port, parallel_read_progress, request->widgets);
     if (status == LT48_OK && g_cancellable_is_cancelled(cancellable))
         status = LT48_CANCELLED;
     if (status == LT48_OK && request->verified_recipe &&
@@ -9970,13 +9985,18 @@ static void start_parallel_read(app_widgets *widgets) {
     gtk_widget_set_sensitive(widgets->operation_prepare_button, FALSE);
     gtk_widget_set_sensitive(widgets->read_cancel_button, FALSE);
     gtk_label_set_text(GTK_LABEL(widgets->read_preparation),
-        "Reading device over classic LTKP1 nibble; source cleanup and "
+        "Reading device over parallel; source cleanup and "
         "monitor recheck are mandatory. No mid-read cancellation.");
     operation_progress_present(widgets, "Parallel device Read",
         "Reading device; operation finishes with powered cleanup, "
         "FPGA idle and monitor recheck.");
     if (widgets->operation_progress_cancel != NULL)
         gtk_widget_set_sensitive(widgets->operation_progress_cancel, FALSE);
+    g_mutex_lock(&widgets->progress_mutex);
+    widgets->parallel_progress = (lt48_execution_progress){0};
+    widgets->parallel_progress_active = 1;
+    g_mutex_unlock(&widgets->progress_mutex);
+    widgets->progress_source_id = g_timeout_add(100u, poll_read_progress, widgets);
     g_task_run_in_thread(task, parallel_read_worker);
     g_object_unref(task);
 }
@@ -10030,7 +10050,7 @@ static void prepare_read(GtkButton *button, gpointer user_data) {
                 gtk_label_set_text(GTK_LABEL(widgets->read_preparation), support.reason);
                 return;
             }
-            if (!widgets->programmer_ready) {
+            if (widgets->selected_parallel_path == NULL && !widgets->programmer_ready) {
                 widgets->pending_hardware_action = PENDING_HARDWARE_PREPARE_READ;
                 refresh_programmers(NULL, widgets);
                 return;
@@ -10110,7 +10130,7 @@ static void prepare_read(GtkButton *button, gpointer user_data) {
             g_free(message);
             return;
         }
-        if (!widgets->programmer_ready) {
+        if (widgets->selected_parallel_path == NULL && !widgets->programmer_ready) {
             widgets->pending_hardware_action =
                 PENDING_HARDWARE_PREPARE_READ;
             gtk_label_set_text(
@@ -10457,9 +10477,14 @@ static gboolean poll_read_progress(gpointer user_data) {
     lt48_execution_progress progress = {0};
     lt48_status status = LT48_NOT_FOUND;
     char *message = NULL;
+    int parallel = 0;
     /* A USB release or a descheduled worker must never block GTK polling. */
     if (g_mutex_trylock(&widgets->progress_mutex)) {
-        if (widgets->active_programmer != NULL)
+        if (widgets->parallel_progress_active) {
+            progress = widgets->parallel_progress;
+            parallel = 1;
+            status = LT48_OK;
+        } else if (widgets->active_programmer != NULL)
             status = lt48_programmer_get_progress(widgets->active_programmer, &progress);
         g_mutex_unlock(&widgets->progress_mutex);
     }
@@ -10471,7 +10496,11 @@ static gboolean poll_read_progress(gpointer user_data) {
                G_SOURCE_REMOVE : G_SOURCE_CONTINUE;
     switch (progress.stage) {
     case LT48_EXECUTION_READ_OPERATION:
-        message = g_strdup_printf(
+        if (parallel) message = g_strdup_printf(
+            "Parallel Read running — transaction %zu/%zu. "
+            "Mandatory cleanup follows; no mid-read cancellation.",
+            progress.completed_transactions, progress.total_transactions);
+        else message = g_strdup_printf(
             "%s running — transaction %zu/%zu. Cancel is cooperative; "
             "mandatory cleanup remains unconditional.",
             lt48_operation_kind_name(selected_operation_kind(widgets)),
@@ -10538,7 +10567,8 @@ static gboolean poll_read_progress(gpointer user_data) {
                 double fraction = (double)progress.completed_transactions /
                     (double)progress.total_transactions;
                 char *progress_text = g_strdup_printf(
-                    "%zu / %zu", progress.completed_transactions,
+                    "%.0f%% (%zu / %zu)", MIN(fraction, 1.0) * 100.0,
+                    progress.completed_transactions,
                     progress.total_transactions);
                 gtk_progress_bar_set_fraction(bar, MIN(fraction, 1.0));
                 gtk_progress_bar_set_text(bar, progress_text);
@@ -10674,7 +10704,15 @@ static void execute_read_finished(
         GTK_LABEL(widgets->read_preparation),
         outcome == NULL ? fallback : outcome->message
     );
-    if (outcome != NULL) statistics_record(widgets, outcome->status);
+    if (outcome != NULL) {
+        statistics_record(widgets, outcome->status);
+        if (outcome->status == LT48_OK && widgets->operation_progress_bar != NULL) {
+            gtk_progress_bar_set_fraction(
+                GTK_PROGRESS_BAR(widgets->operation_progress_bar), 1.0);
+            gtk_progress_bar_set_text(
+                GTK_PROGRESS_BAR(widgets->operation_progress_bar), "Complete");
+        }
+    }
     g_free(fallback);
     read_task_result_free(outcome);
     g_clear_error(&error);
@@ -10683,6 +10721,9 @@ static void execute_read_finished(
         widgets->progress_source_id = 0u;
     }
     g_clear_object(&widgets->read_cancellable);
+    g_mutex_lock(&widgets->progress_mutex);
+    widgets->parallel_progress_active = 0;
+    g_mutex_unlock(&widgets->progress_mutex);
     operation_progress_finish(widgets);
     gtk_widget_set_sensitive(widgets->operation_prepare_button, TRUE);
     gtk_widget_set_sensitive(widgets->read_execute_button, FALSE);
@@ -13368,8 +13409,7 @@ static void execute_prepared_operation(app_widgets *widgets) {
     }
     if(device_carrier_confirmation_needed(widgets)){device_carrier_ask_confirmation(widgets);return;}
     if(pic18_j_confirmation_needed(widgets)){pic18_j_ask_confirmation(widgets);return;}
-    if (widgets->selected_parallel_path != NULL && widgets->parallel_ready &&
-        widgets->selected_parallel_kind == PARALLEL_CLASSIC_NIBBLE)
+    if (widgets->selected_parallel_path != NULL && widgets->parallel_ready)
         bus=address=0u;
     else if (!programmer_target(widgets, &bus, &address)) {
         gtk_label_set_text(GTK_LABEL(widgets->read_preparation),
@@ -15905,6 +15945,10 @@ static char *hardware_test_message(const hardware_test_result *out) {
     } else {
         g_string_append_printf(text,"%u/14 patterns; %u/672 pin comparisons. Cleanup: %s.\n",r->patterns_completed,r->pin_checks,
             r->cleanup_completed?"completed":r->cleanup_status==LT48_OK?"test not started":"FAILED");
+        if(out->status==LT48_CLEANUP_FAILED)
+            g_string_append_printf(text,"Operation: %s. Cleanup error: %s.\n",
+                lt48_status_string(r->operation_status),
+                lt48_status_string(r->cleanup_status));
         if(r->failed_pins) {
             g_string_append(text,"Failing ZIF pins: ");unsigned count=0;
             for(unsigned pin=1;pin<=48;pin++)if(r->failed_pins&(UINT64_C(1)<<(pin-1)))g_string_append_printf(text,"%s%u",count++?", ":"",pin);
@@ -21126,6 +21170,7 @@ static GtkWidget *build_start_page(void) {
     gtk_label_set_yalign(GTK_LABEL(text), 0.0F);
     gtk_label_set_wrap(GTK_LABEL(text), TRUE);
     gtk_label_set_selectable(GTK_LABEL(text), TRUE);
+    g_object_set_data(G_OBJECT(scroll), "free48-help-text", text);
     gtk_widget_set_margin_top(box, 8);
     gtk_widget_set_margin_bottom(box, 8);
     gtk_widget_set_margin_start(box, 8);
@@ -21136,12 +21181,22 @@ static GtkWidget *build_start_page(void) {
     return scroll;
 }
 
+static void help_window_mapped(GtkWidget *window, gpointer close_button) {
+    GtkLabel *text = g_object_get_data(G_OBJECT(window), "free48-help-text");
+    /* A selectable label takes an automatic select-all on initial focus.
+     * Keep copying available, but do not open Help with a huge accent-colored
+     * selection behind every glyph (especially visible with dark themes). */
+    if (text != NULL) gtk_label_select_region(text, 0, 0);
+    gtk_widget_grab_focus(GTK_WIDGET(close_button));
+}
+
 static GtkWindow *build_help_window(app_widgets *widgets) {
     GtkWindow *window = GTK_WINDOW(gtk_window_new());
     GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
     GtkWidget *content = build_start_page();
     GtkWidget *done = gtk_button_new_with_label("Close");
     gtk_window_set_title(window, "Free48 Help Topics");
+    gtk_widget_add_css_class(GTK_WIDGET(window), "free48-help");
     gtk_window_set_transient_for(window, widgets->window);
     gtk_window_set_destroy_with_parent(window, TRUE);
     gtk_window_set_hide_on_close(window, TRUE);
@@ -21153,6 +21208,10 @@ static GtkWindow *build_help_window(app_widgets *widgets) {
     gtk_box_append(GTK_BOX(box), content);
     gtk_box_append(GTK_BOX(box), done);
     gtk_window_set_child(window, box);
+    g_object_set_data(G_OBJECT(window), "free48-help-text",
+        g_object_get_data(G_OBJECT(content), "free48-help-text"));
+    gtk_window_set_focus(window, done);
+    g_signal_connect(window, "map", G_CALLBACK(help_window_mapped), done);
     g_signal_connect(done, "clicked", G_CALLBACK(hide_auxiliary_window),
                      window);
     return window;
@@ -21620,17 +21679,20 @@ static gboolean deferred_window_close(gpointer user_data) {
 
 /* About-box logo. Prefer the project PNG, then the copy installed next to
  * the executable, then conventional system data directories. */
-static GdkPaintable *free48_logo_paintable(void) {
-    const char *configured = g_getenv("FREE48_LOGO");
-    char *project = project_path("custom/Free48.png");
+static GdkPaintable *about_logo_paintable(const char *filename,
+                                         const char *environment) {
+    const char *configured = environment == NULL ? NULL : g_getenv(environment);
+    char *relative = g_build_filename("custom", filename, NULL);
+    char *project = project_path(relative);
     char *exe = NULL, *exe_dir = NULL, *installed = NULL;
     GdkTexture *texture = NULL;
     GError *error = NULL;
     static const char *const system_paths[] = {
-        "/usr/local/share/labtool48/Free48.png",
-        "/usr/share/labtool48/Free48.png",
+        "/usr/local/share/labtool48",
+        "/usr/share/labtool48",
         NULL
     };
+    g_free(relative);
     if (configured != NULL && configured[0] != '\0')
         texture = gdk_texture_new_from_filename(configured, NULL);
     if (texture == NULL && project != NULL)
@@ -21642,7 +21704,7 @@ static GdkPaintable *free48_logo_paintable(void) {
         if (exe != NULL) {
             exe_dir = g_path_get_dirname(exe);
             installed = g_build_filename(exe_dir, "..", "share", "labtool48",
-                                         "Free48.png", NULL);
+                                         filename, NULL);
             texture = gdk_texture_new_from_filename(installed, &error);
             g_clear_error(&error);
             g_free(installed);
@@ -21650,8 +21712,11 @@ static GdkPaintable *free48_logo_paintable(void) {
         }
         g_free(exe);
     }
-    for (size_t i = 0u; texture == NULL && system_paths[i] != NULL; ++i)
-        texture = gdk_texture_new_from_filename(system_paths[i], NULL);
+    for (size_t i = 0u; texture == NULL && system_paths[i] != NULL; ++i) {
+        char *path = g_build_filename(system_paths[i], filename, NULL);
+        texture = gdk_texture_new_from_filename(path, NULL);
+        g_free(path);
+    }
     return texture == NULL ? NULL : GDK_PAINTABLE(texture);
 }
 
@@ -21660,64 +21725,88 @@ static void about_close_clicked(GtkButton *button, gpointer user_data) {
     gtk_window_close(GTK_WINDOW(user_data));
 }
 
+static void about_append_logo(GtkBox *box, const char *filename,
+                              const char *environment, int size,
+                              const char *description) {
+    GdkPaintable *paintable = about_logo_paintable(filename, environment);
+    if (paintable == NULL) return;
+    GtkWidget *picture = gtk_picture_new_for_paintable(paintable);
+    gtk_picture_set_content_fit(GTK_PICTURE(picture), GTK_CONTENT_FIT_CONTAIN);
+    gtk_picture_set_can_shrink(GTK_PICTURE(picture), TRUE);
+    gtk_widget_set_size_request(picture, size, size);
+    gtk_widget_set_halign(picture, GTK_ALIGN_CENTER);
+    gtk_widget_set_tooltip_text(picture, description);
+    gtk_accessible_update_property(GTK_ACCESSIBLE(picture),
+        GTK_ACCESSIBLE_PROPERTY_LABEL, description, -1);
+    gtk_box_append(box, picture);
+    g_object_unref(paintable);
+}
+
+static void about_append_paragraph(GtkBox *box, const char *markup) {
+    GtkWidget *label = gtk_label_new(NULL);
+    gtk_label_set_markup(GTK_LABEL(label), markup);
+    gtk_label_set_wrap(GTK_LABEL(label), TRUE);
+    gtk_label_set_max_width_chars(GTK_LABEL(label), 64);
+    gtk_label_set_justify(GTK_LABEL(label), GTK_JUSTIFY_CENTER);
+    gtk_label_set_xalign(GTK_LABEL(label), 0.5F);
+    gtk_box_append(box, label);
+}
+
 static void show_free48_about(app_widgets *widgets) {
     GtkWidget *window = gtk_window_new();
-    GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 12);
-    GtkWidget *title_box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
-    GtkWidget *title = gtk_label_new(NULL);
-    GtkWidget *version = gtk_label_new("Version 0.1.0");
-    GtkWidget *comments = gtk_label_new(
-        "This is Free48, a fork of LT48UXP by ashurbanipal-labs. "
-        "Free48 started as a branch of patches, but now supports both "
-        "USB LabTool-48UXP and parallel-port-only LabTool-48 2.x programmers.");
-    GtkWidget *website = gtk_link_button_new_with_label(
-        "https://github.com/ZorroDJ/lt48uxp", "Project website");
+    GtkWidget *outer = gtk_box_new(GTK_ORIENTATION_VERTICAL, 12);
+    GtkWidget *scroll = gtk_scrolled_window_new();
+    GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 16);
+    char *version_text = g_strdup_printf("Version %s", lt48_version_string());
+    GtkWidget *version = gtk_label_new(version_text);
     GtkWidget *close = gtk_button_new_with_label("Close");
-    GdkPaintable *paintable = free48_logo_paintable();
+    g_free(version_text);
     gtk_window_set_title(GTK_WINDOW(window), "About Free48");
     gtk_window_set_transient_for(GTK_WINDOW(window), widgets->window);
     gtk_window_set_destroy_with_parent(GTK_WINDOW(window), TRUE);
     gtk_window_set_modal(GTK_WINDOW(window), TRUE);
-    gtk_window_set_resizable(GTK_WINDOW(window), FALSE);
-    gtk_window_set_default_size(GTK_WINDOW(window), 520, 570);
+    gtk_window_set_resizable(GTK_WINDOW(window), TRUE);
+    gtk_window_set_default_size(GTK_WINDOW(window), 600, 780);
+    gtk_widget_set_margin_bottom(outer, 14);
     gtk_widget_set_margin_top(box, 22);
     gtk_widget_set_margin_bottom(box, 18);
     gtk_widget_set_margin_start(box, 24);
     gtk_widget_set_margin_end(box, 24);
-    if (paintable != NULL) {
-        GtkWidget *picture = gtk_picture_new_for_paintable(paintable);
-        gtk_picture_set_content_fit(GTK_PICTURE(picture),
-                                    GTK_CONTENT_FIT_CONTAIN);
-        gtk_widget_set_size_request(picture, 220, 220);
-        gtk_widget_set_halign(picture, GTK_ALIGN_CENTER);
-        gtk_box_append(GTK_BOX(box), picture);
-        g_object_unref(paintable);
-    }
-    gtk_label_set_markup(GTK_LABEL(title),
-        "<span font_family=\"Liberation Serif, Nimbus Roman, FreeSerif, serif\" "
-        "font_style=\"italic\" font_weight=\"bold\" "
-        "font_size=\"34816\">Free48</span>");
-    gtk_widget_add_css_class(title_box, "about-title");
-    gtk_widget_set_halign(title_box, GTK_ALIGN_CENTER);
-    gtk_box_append(GTK_BOX(title_box), title);
-    gtk_box_append(GTK_BOX(box), title_box);
+    about_append_logo(GTK_BOX(box), "Free48.png", "FREE48_LOGO", 180,
+                      "Free48 logo");
     gtk_widget_add_css_class(version, "dim-label");
     gtk_widget_set_halign(version, GTK_ALIGN_CENTER);
     gtk_box_append(GTK_BOX(box), version);
-    gtk_label_set_wrap(GTK_LABEL(comments), TRUE);
-    gtk_label_set_justify(GTK_LABEL(comments), GTK_JUSTIFY_CENTER);
-    gtk_label_set_xalign(GTK_LABEL(comments), 0.5F);
-    gtk_widget_set_size_request(comments, 440, -1);
-    gtk_widget_set_halign(comments, GTK_ALIGN_CENTER);
-    gtk_widget_set_margin_top(comments, 8);
-    gtk_box_append(GTK_BOX(box), comments);
-    gtk_widget_set_halign(website, GTK_ALIGN_CENTER);
-    gtk_box_append(GTK_BOX(box), website);
+    about_append_paragraph(GTK_BOX(box),
+        "Free48 started as a collection of patches, but now supports both "
+        "USB LabTool-48UXP and parallel-port-only LabTool-48 2.x programmers. "
+        "It also supports parallel-port operation with newer models equipped "
+        "with bidirectional parallel ports.\n\n"
+        "Created by ZorroDJ in Northern Italy, Free48 is based on LT48UXP.");
+    about_append_paragraph(GTK_BOX(box),
+        "You can find the latest version "
+        "<a href=\"https://github.com/ZorroDJ/lt48uxp\">here</a>.");
+    about_append_logo(GTK_BOX(box), "Laboratorio di Ashurbanipal.png", NULL,
+                      160, "Ashurbanipal Labs logo");
+    about_append_paragraph(GTK_BOX(box),
+        "LT48UXP was written by Ashurbanipal Labs and is the world's first "
+        "open-source LabTool-48 software for Linux. Check it out "
+        "<a href=\"https://github.com/ashurbanipal-labs/lt48uxp\">here</a>.");
+    about_append_paragraph(GTK_BOX(box),
+        "Learn more about this reverse-engineering effort "
+        "<a href=\"https://www.eevblog.com/forum/reviews/"
+        "chipmaster-6000-aka-labtool-48-dataman-48-48lv-48xp-teardown-a-request/"
+        "?all\">here</a>.");
+    gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(scroll),
+        GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
+    gtk_widget_set_vexpand(scroll, TRUE);
+    gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(scroll), box);
+    gtk_box_append(GTK_BOX(outer), scroll);
     gtk_widget_set_halign(close, GTK_ALIGN_CENTER);
     gtk_widget_set_margin_top(close, 6);
     g_signal_connect(close, "clicked", G_CALLBACK(about_close_clicked), window);
-    gtk_box_append(GTK_BOX(box), close);
-    gtk_window_set_child(GTK_WINDOW(window), box);
+    gtk_box_append(GTK_BOX(outer), close);
+    gtk_window_set_child(GTK_WINDOW(window), outer);
     gtk_window_present(GTK_WINDOW(window));
 }
 
@@ -22702,12 +22791,14 @@ static void install_application_css(void) {
         "  min-height: 28px;"
         "  padding: 4px 7px;"
         "}"
-        ".about-title {"
-        "  background-image: linear-gradient(to bottom, #2f56cc, #142a86);"
-        "  border-radius: 16px;"
-        "  padding: 6px 30px;"
+        ".free48-help {"
+        "  background-color: @theme_bg_color;"
+        "  color: @theme_fg_color;"
         "}"
-        ".about-title label { color: #ffffff; }");
+        ".free48-help label {"
+        "  background-color: transparent;"
+        "  color: @theme_fg_color;"
+        "}");
     gtk_style_context_add_provider_for_display(
         gdk_display_get_default(), GTK_STYLE_PROVIDER(provider),
         GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);

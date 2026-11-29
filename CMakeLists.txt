@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(labtool48uxp VERSION 0.7.8 LANGUAGES C)
+project(labtool48uxp VERSION 0.8.3 LANGUAGES C)
 option(ORIGINAL_IDENTITY_APPLET "Use the verified original U62 serial applet" OFF)
 include(GNUInstallDirs)
 find_package(PkgConfig REQUIRED)

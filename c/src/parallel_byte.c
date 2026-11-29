@@ -86,17 +86,14 @@ static lt48_status nibble_send(lt48_parallel_port *port, uint8_t value,
     return wait_status(port, 0x80u, timeout_ms);
 }
 
-static lt48_status nibble_read_command(lt48_parallel_port *port,
-    uint8_t command, uint8_t *value, unsigned timeout_ms) {
+/* Sample the currently presented byte. In particular, do not issue the
+ * command-0 grant used by monitor responses: that is a separate bus cycle. */
+static lt48_status nibble_sample(lt48_parallel_port *port,
+    uint8_t *value, unsigned timeout_ms) {
     uint8_t upper = 0u;
     uint8_t lower = 0u;
     lt48_status status = wait_status(port, 0x80u, timeout_ms);
     if (status != LT48_OK) return status;
-    if (status == LT48_OK) status = port->io.write_control(port->context, 0u);
-    if (status == LT48_OK) status = port->io.write_data(port->context, command);
-    if (status == LT48_OK) status = port->io.write_control(port->context, 1u);
-    if (status == LT48_OK) status = port->io.write_control(port->context, 0u);
-    if (status == LT48_OK) status = wait_status(port, 0x80u, timeout_ms);
     if (status == LT48_OK) status = port->io.write_control(port->context, 0x0cu);
     if (status == LT48_OK) status = port->io.read_status(port->context, &upper);
     lt48_status cleanup = port->io.write_control(port->context, 4u);
@@ -106,6 +103,16 @@ static lt48_status nibble_read_command(lt48_parallel_port *port,
     if (status == LT48_OK)
         *value = (uint8_t)(((upper & 0x78u) << 1) | ((lower >> 3) & 0x0fu));
     return status;
+}
+
+static lt48_status nibble_read_command(lt48_parallel_port *port,
+    uint8_t command, uint8_t *value, unsigned timeout_ms) {
+    lt48_status status = wait_status(port, 0x80u, timeout_ms);
+    if (status == LT48_OK) status = port->io.write_control(port->context, 0u);
+    if (status == LT48_OK) status = port->io.write_data(port->context, command);
+    if (status == LT48_OK) status = port->io.write_control(port->context, 1u);
+    if (status == LT48_OK) status = port->io.write_control(port->context, 0u);
+    return status == LT48_OK ? nibble_sample(port, value, timeout_ms) : status;
 }
 
 static lt48_status nibble_read(lt48_parallel_port *port, uint8_t *value,
@@ -516,6 +523,28 @@ lt48_status lt48_parallel_monitor_receive_internal(
     lt48_status status = nibble_read(port, value, timeout_ms);
     if (status != LT48_OK) port->legacy_identified = 0;
     return status;
+}
+
+lt48_status lt48_parallel_monitor_sample_internal(
+    lt48_parallel_port *port, uint8_t *value, unsigned timeout_ms
+) {
+    if (port == NULL || value == NULL || timeout_ms == 0u || timeout_ms > 60000u)
+        return LT48_INVALID_ARGUMENT;
+    if (!port->legacy_identified) return LT48_SAFETY_REJECTED;
+    lt48_status status = nibble_sample(port, value, timeout_ms);
+    if (status != LT48_OK) port->legacy_identified = 0;
+    return status;
+}
+
+lt48_status lt48_parallel_owner_wait_ready_internal(
+    lt48_parallel_port *port, int byte_mode, unsigned timeout_ms
+) {
+    if (port == NULL || timeout_ms == 0u || timeout_ms > 60000u)
+        return LT48_INVALID_ARGUMENT;
+    if (byte_mode ? !port->byte_identified : !port->legacy_identified)
+        return LT48_SAFETY_REJECTED;
+    return byte_mode ? wait_ready(port, timeout_ms) :
+                       wait_status(port, 0x80u, timeout_ms);
 }
 
 lt48_status lt48_parallel_monitor_receive_command_internal(

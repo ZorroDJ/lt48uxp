@@ -2,7 +2,7 @@
   <img src="custom/Free48.png" alt="Free48" width="240">
 </p>
 
-# Free48 0.7.8
+# Free48 0.8.3
 
 Free48 is a Linux programmer application for **LabTool-48 and LabTool-48UXP**,
 maintained by **ZorroDJ, Northern Italy**. It started as a collection of patches
@@ -13,6 +13,10 @@ parallel-port support alongside USB.
 **[Download published packages from Releases](https://github.com/ZorroDJ/lt48uxp/releases)**
 · [Build from source](#build-from-source)
 · [Upstream LT48UXP](https://github.com/ashurbanipal-labs/lt48uxp)
+
+Version **0.8.3** fixes parallel byte-transfer ordering and checked Verify
+transfers. Subsequent patches increment the third component (0.8.4, 0.8.5, ...)
+until the 1.0 release.
 
 This is an **open hardware-testing beta**. In particular, owners of classic
 LabTool-48 2.x programmers are invited to try devices supported by Free48's
@@ -27,6 +31,9 @@ device's available source-defined operations on either parallel transport.
   bidirectional byte/SPP parallel transfers.
 - Parallel discovery tries **bidirectional first, then nibble**, reads the
   actual programmer identity and selects the detected transport.
+- Source-bound parallel operations use explicit per-opcode transfer cycles,
+  without a session-wide first-byte skip. Checked Verify transfers propagate
+  real comparison failures rather than substituting a successful ACK.
 - Source-bound parallel READ uses the shared device-plan engine. Results are
   retained in the device buffer; use **Save** to keep an image. An existing
   output file does not block the parallel READ or get silently overwritten.
@@ -41,7 +48,7 @@ Parallel hardware checks include complete 27128/27512 READ comparisons against
 independent known-good images. This does **not** mean every catalogue entry or
 operation has been physically qualified. The parallel GUI exposes operations
 admitted by the selected source and device, including **Program** and **Erase**
-where those operations exist. Parallel READ has been checked on hardware;
+where those operations exist. Parallel READ and classic 2.20/27512 Verify have been checked on hardware;
 parallel programming/erasure still requires hardware qualification. Operation
 availability remains specific to the selected device and resource version.
 UV EPROMs such as 27128/27512 cannot be electrically erased by software.
@@ -50,11 +57,11 @@ coverage and per-entry qualification attributes.
 
 ## Install the `.deb`
 
-Download `free48_0.7.8_amd64.deb` from the
+Download `free48_0.8.3_amd64.deb` from the
 [Free48 release page](https://github.com/ZorroDJ/lt48uxp/releases), then run:
 
 ```bash
-sudo apt install ./free48_0.7.8_amd64.deb
+sudo apt install ./free48_0.8.3_amd64.deb
 ```
 
 Launch **Free48** from the application menu, or run `labtool48-gtk`.
@@ -91,10 +98,10 @@ parallel port; ordinary USB-to-printer adapters are not equivalent.
 ### Portable archive
 
 An extract-and-run archive is also generated, named
-`free48-0.7.8-ubuntu26.10-amd64.tar.gz` for the Ubuntu 26.10 build:
+`free48-0.8.3-ubuntu26.10-amd64.tar.gz` for the Ubuntu 26.10 build:
 
 ```bash
-tar -xzf free48-0.7.8-ubuntu26.10-amd64.tar.gz
+tar -xzf free48-0.8.3-ubuntu26.10-amd64.tar.gz
 cd free48
 ./start-free48
 ./free48-cli version --json

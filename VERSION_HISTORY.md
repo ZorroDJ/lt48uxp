@@ -5,6 +5,41 @@ Vendor databases, Windows executables, USB firmware and vendor FPGA/app-let
 payloads remain bring-your-own. Device counts include aliases/package variants;
 audit qualification does not mean every device was physically tested.
 
+## Free48 0.8.3 — 2026-11-29 (open beta)
+
+- Fix parallel transfer ordering: read-before-advance now includes the final
+  advance, without a first-byte flag leaking into a new stream in the session.
+- Distinguish bus sampling, command/data grants and the counted `05`/`0F`
+  write paths; return real controller status.
+- Implement checked `47` transfers used by Verify, including comparison
+  failure and cleanup handling instead of an unconditional successful ACK.
+- Verified with 100 instruction-level FX2 comparisons on both build hosts;
+  classic 2.20/27512 READ matches an independent image. Verify passed at
+  requested 475/500/525 cV and rejected a deliberately wrong expected byte.
+
+Other chips/operations and the changed byte-mode UXP path still need further
+hardware regression; the release remains an open testing beta.
+
+## Free48 0.8.2 — unreleased development build
+
+- Distinguish counted data writes (`05`, FX2 helper031E) from counted address
+  writes (`0F`, helper02D9); equal headers do not imply equal bus strobes.
+
+## Free48 0.8.1 — unreleased development build
+
+- Audit parallel transfer cycles against executed original FX2 1.14 handlers.
+- Separate sampling the current nibble latch from the command-0 monitor grant.
+- Implement explicit write-before-read and read-before-write cycles; `46`
+  advances after every sample, including the final byte, without session-wide
+  first-byte state leaking into a new stream.
+- Correct scalar and block exchange translations and read controller status
+  rather than substituting a successful ACK.
+- Add checked `47` staging for source Verify/Program plans; preserve actual
+  comparison failures and drain remaining host payload without driving it.
+
+These intermediate builds were not published; their transfer fixes are
+included in 0.8.3.
+
 ## Free48 0.7.8 — 2026-11-29 (open beta)
 
 - Free48 branding, About dialog, project links and upstream attribution.

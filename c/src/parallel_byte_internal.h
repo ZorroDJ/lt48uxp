@@ -23,6 +23,13 @@ lt48_status lt48_parallel_monitor_send_internal(
 lt48_status lt48_parallel_monitor_receive_internal(
     lt48_parallel_port *port, uint8_t *value, unsigned timeout_ms
 );
+/* Bus sample only: unlike monitor_receive, emits no command-0 grant. */
+lt48_status lt48_parallel_monitor_sample_internal(
+    lt48_parallel_port *port, uint8_t *value, unsigned timeout_ms
+);
+lt48_status lt48_parallel_owner_wait_ready_internal(
+    lt48_parallel_port *port, int byte_mode, unsigned timeout_ms
+);
 lt48_status lt48_parallel_monitor_receive_command_internal(
     lt48_parallel_port *port, uint8_t command, uint8_t *value,
     unsigned timeout_ms

@@ -1,6 +1,6 @@
 {
   "project": "Free48",
-  "version": "0.7.8",
+  "version": "0.8.3",
   "architecture": "amd64",
   "build_distribution": "Ubuntu 26.10",
   "depends": "libc6 (>= 2.38), libglib2.0-0t64 (>= 2.76.0), libgtk-4-1 (>= 4.12.0), libusb-1.0-0 (>= 2:1.0.16)",
@@ -11,7 +11,8 @@
     "NewDeviceLib validation",
     "project-only install surface",
     "portable CLI launcher",
-    "apt-get simulated installation on build host"
+    "apt-get simulated installation on build host",
+    "100 original-FX2 transfer-cycle comparisons against the packaged library"
   ],
   "hardware_operations": false,
   "gtk_version": "4.24.1",
@@ -20,7 +21,7 @@
   "vendor_inputs_included": false,
   "local_research_included": false,
   "artifacts": {
-    "free48_0.7.8_amd64.deb": "832895528f0f23032156478695ec9569bb7163725db8e7477de2093707c3c1ae",
-    "free48-0.7.8-ubuntu26.10-amd64.tar.gz": "eacf491169df7b7b69ca597071c9d78a676dca46b3e8678b071aeccdab74a9a2"
+    "free48_0.8.3_amd64.deb": "9130a0ec1c7d03b39386a462e9d9f2ed368ab51fc20f557361d3788f3adb0c95",
+    "free48-0.8.3-ubuntu26.10-amd64.tar.gz": "4358e682f4ac2c34fc2415db056a221f945da69ed0a6397a133fcaba06fa894d"
   }
 }

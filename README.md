@@ -2,7 +2,7 @@
   <img src="custom/Free48.png" alt="Free48" width="240">
 </p>
 
-# Free48 0.8.4
+# Free48 0.8.5
 
 Free48 is a Linux programmer application for **LabTool-48 and LabTool-48UXP**,
 maintained by **ZorroDJ, Northern Italy**. It started as a collection of patches
@@ -14,11 +14,14 @@ parallel-port support alongside USB.
 · [Build from source](#build-from-source)
 · [Upstream LT48UXP](https://github.com/ashurbanipal-labs/lt48uxp)
 
-Version **0.8.4** fixes parallel EPROM Auto-ID routing and reports SPI/page
-transfer progress in bytes. These paths have offline regression coverage;
-physical parallel Auto-ID and SPI/page progress checks still need tester
-feedback. Further patches increment the third component (0.8.5, 0.8.6, ...)
-until 1.0.
+Version **0.8.5** keeps repeated form hints out of the operation log, makes the
+large Selected device text selectable and copyable, and confirms programmer
+selection on double-click or Enter. Further patches increment the third
+component (0.8.6, 0.8.7, ...) until 1.0.
+
+Version 0.8.4 fixes parallel EPROM Auto-ID routing and reports SPI/page transfer
+progress in bytes. These paths have offline regression coverage; physical
+parallel Auto-ID and SPI/page progress checks still need tester feedback.
 
 This is an **open hardware-testing beta**. In particular, owners of classic
 LabTool-48 2.x programmers are invited to try devices supported by Free48's
@@ -62,11 +65,11 @@ coverage and per-entry qualification attributes.
 
 ## Install the `.deb`
 
-Download `free48_0.8.4_amd64.deb` from the
+Download `free48_0.8.5_amd64.deb` from the
 [Free48 release page](https://github.com/ZorroDJ/lt48uxp/releases), then run:
 
 ```bash
-sudo apt install ./free48_0.8.4_amd64.deb
+sudo apt install ./free48_0.8.5_amd64.deb
 ```
 
 Launch **Free48** from the application menu, or run `labtool48-gtk`.
@@ -103,10 +106,10 @@ parallel port; ordinary USB-to-printer adapters are not equivalent.
 ### Portable archive
 
 An extract-and-run archive is also generated, named
-`free48-0.8.4-ubuntu26.10-amd64.tar.gz` for the Ubuntu 26.10 build:
+`free48-0.8.5-ubuntu26.10-amd64.tar.gz` for the Ubuntu 26.10 build:
 
 ```bash
-tar -xzf free48-0.8.4-ubuntu26.10-amd64.tar.gz
+tar -xzf free48-0.8.5-ubuntu26.10-amd64.tar.gz
 cd free48
 ./start-free48
 ./free48-cli version --json

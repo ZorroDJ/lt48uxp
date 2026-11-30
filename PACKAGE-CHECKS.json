@@ -1,6 +1,6 @@
 {
   "project": "Free48",
-  "version": "0.8.4",
+  "version": "0.8.5",
   "architecture": "amd64",
   "build_distribution": "Ubuntu 26.10",
   "depends": "libc6 (>= 2.38), libglib2.0-0t64 (>= 2.76.0), libgtk-4-1 (>= 4.12.0), libusb-1.0-0 (>= 2:1.0.16)",
@@ -13,9 +13,7 @@
     "portable CLI launcher",
     "apt-get simulated installation on build host",
     "104 original-FX2 transfer-cycle comparisons against the packaged library",
-    "complete simulated Auto-ID signatures and empty sockets on nibble/byte backends",
-    "Auto-ID GUI routing, connection/fallback, error and busy handling without hardware opens",
-    "SPI progress/error/cancel/cleanup cases with unchanged packet traces versus 0.8.3"
+    "complete simulated Auto-ID signatures and empty sockets on nibble/byte backends"
   ],
   "hardware_operations": false,
   "gtk_version": "4.24.1",
@@ -24,7 +22,7 @@
   "vendor_inputs_included": false,
   "local_research_included": false,
   "artifacts": {
-    "free48_0.8.4_amd64.deb": "277417a736056f6b5bab450fa659713a154d5ed843d3b1e243a472a6d4c0d0b1",
-    "free48-0.8.4-ubuntu26.10-amd64.tar.gz": "bda6ee11027d6d556f424fe75f8f5907c576bcc8dc1c7d62bb2f517711076c87"
+    "free48_0.8.5_amd64.deb": "37c1fd51fa73be200db4f6c7454b8d91c74128d52ce56531f96b0c6a77a12836",
+    "free48-0.8.5-ubuntu26.10-amd64.tar.gz": "3e412c7a1654d22c440bdfb2c7a2d741df675d72054510bc78b4dc0d4dccee1e"
   }
 }

@@ -4899,6 +4899,20 @@ static void programmer_selected(
         programmer_initialize(NULL, widgets);
 }
 
+static void programmer_activated(
+    GtkListBox *box, GtkListBoxRow *row, gpointer user_data
+) {
+    app_widgets *widgets = user_data;
+    if (row == NULL ||
+        (g_object_get_data(G_OBJECT(row), "labtool48-parallel-path") == NULL &&
+         g_object_get_data(G_OBJECT(row), "labtool48-programmer-target") == NULL))
+        return;
+    /* Selection already starts connection through row-selected. Do not
+     * initialize a second time when activating the selected row. */
+    gtk_list_box_select_row(box, row);
+    gtk_window_close(widgets->machine_select_window);
+}
+
 static void programmer_init_worker(
     GTask *task, gpointer source_object, gpointer task_data,
     GCancellable *cancellable
@@ -20231,6 +20245,11 @@ static void operation_message_changed(
     if (widgets->central_log == NULL) return;
     message = gtk_label_get_text(GTK_LABEL(object));
     if (message == NULL || message[0] == '\0') return;
+    /* Automatic form updates can repeat these transient hints. They are not
+     * operation events and must not bury results in the persistent log. */
+    if (strcmp(message, "Select a device, then choose the required operation") == 0 ||
+        strcmp(message, "Operation settings changed; the next action will use the current values") == 0)
+        return;
     buffer = gtk_text_view_get_buffer(GTK_TEXT_VIEW(widgets->central_log));
     characters = gtk_text_buffer_get_char_count(buffer);
     if (characters != 0) {
@@ -20476,9 +20495,13 @@ static GtkWidget *build_device_page(app_widgets *widgets) {
     gtk_label_set_wrap(GTK_LABEL(widgets->machine_status), TRUE);
     widgets->machine_list = gtk_list_box_new();
     gtk_list_box_set_selection_mode(GTK_LIST_BOX(widgets->machine_list),
-                                    GTK_SELECTION_SINGLE);
+                                     GTK_SELECTION_SINGLE);
+    gtk_list_box_set_activate_on_single_click(
+        GTK_LIST_BOX(widgets->machine_list), FALSE);
     g_signal_connect(widgets->machine_list, "row-selected",
                      G_CALLBACK(programmer_selected), widgets);
+    g_signal_connect(widgets->machine_list, "row-activated",
+                     G_CALLBACK(programmer_activated), widgets);
     gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(machine_scroll),
                                   widgets->machine_list);
     gtk_widget_set_vexpand(machine_scroll, TRUE);
@@ -21063,8 +21086,6 @@ static GtkWidget *build_device_page(app_widgets *widgets) {
         GTK_TEXT_VIEW(widgets->central_log), GTK_WRAP_WORD_CHAR);
     g_signal_connect(widgets->read_preparation, "notify::label",
                      G_CALLBACK(operation_message_changed), widgets);
-    operation_message_changed(
-        G_OBJECT(widgets->read_preparation), NULL, widgets);
     g_signal_connect(prepare, "clicked", G_CALLBACK(prepare_read), widgets);
     g_signal_connect(cancel_prepare, "clicked",
                      G_CALLBACK(cancel_operation_preparation), widgets);
@@ -21142,6 +21163,8 @@ static GtkWidget *build_device_page(app_widgets *widgets) {
     gtk_box_append(GTK_BOX(operation_box), programmer_row);
     widgets->operation_device_status = gtk_label_new(
         "Selected device: none");
+    gtk_label_set_selectable(
+        GTK_LABEL(widgets->operation_device_status), TRUE);
     gtk_label_set_xalign(
         GTK_LABEL(widgets->operation_device_status), 0.0F);
     gtk_label_set_wrap(

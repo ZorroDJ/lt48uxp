@@ -5,6 +5,16 @@ Vendor databases, Windows executables, USB firmware and vendor FPGA/app-let
 payloads remain bring-your-own. Device counts include aliases/package variants;
 audit qualification does not mean every device was physically tested.
 
+## Free48 0.8.5 — 2026-11-30 (open beta)
+
+- Keep repeated device-selection and settings-change hints out of the
+  operation log, including startup guidance. Operation results, progress,
+  warnings and errors remain logged; input changes still invalidate stale
+  operation preparations.
+- Make the large Selected device text selectable and copyable.
+- Confirm programmer selection and close Select LabTool48 on double-click
+  or Enter, without starting connection twice.
+
 ## Free48 0.8.4 — 2026-11-30 (open beta)
 
 - Route EPROM Auto-ID through the selected USB, classic nibble or UXP byte

@@ -5,6 +5,25 @@ Vendor databases, Windows executables, USB firmware and vendor FPGA/app-let
 payloads remain bring-your-own. Device counts include aliases/package variants;
 audit qualification does not mean every device was physically tested.
 
+## Free48 0.8.4 — 2026-11-30 (open beta)
+
+- Route EPROM Auto-ID through the selected USB, classic nibble or UXP byte
+  programmer; resume pending Auto-ID after successful parallel discovery.
+- Implement the bridge's `09` pin-vector sampling used by the Auto-ID
+  signature reader, taking each actual sampled bit rather than cache data.
+- Report failed connection attempts without leaving Auto-ID waiting in an
+  empty "connecting" state, and avoid starting it during another operation.
+- Publish SPI/page transfer progress after completed data blocks in bytes;
+  suppress per-flush controller counts that previously replaced it with `0/0`.
+- Keep initialization/cleanup indeterminate where no total exists, and only
+  publish successful completion after a successful operation and cleanup.
+- Dedicated EPROM Read results explicitly state when the shared contact
+  precheck is not run. No timing or transport-speed optimization is included.
+
+Offline coverage includes complete Auto-ID signatures on simulated nibble/byte
+ports and SPI read/error/cancel/cleanup cases. Physical parallel Auto-ID and
+SPI/page progress regression remain pending tester feedback.
+
 ## Free48 0.8.3 — 2026-11-29 (open beta)
 
 - Fix parallel transfer ordering: read-before-advance now includes the final

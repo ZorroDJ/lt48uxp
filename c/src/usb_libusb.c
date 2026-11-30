@@ -2017,8 +2017,9 @@ lt48_status lt48_programmer_execute_serial_page(
         out_result->cleanup_status = LT48_CLEANUP_FAILED;
     lt48_programmer_progress_publish_internal(
         programmer, LT48_EXECUTION_INTERFACE_RELEASE, 0u, 0u, 1u, 1u, 1u);
-    lt48_programmer_progress_publish_internal(
-        programmer, LT48_EXECUTION_COMPLETE, 0u, 0u, 1u, 1u, 1u);
+    if (status == LT48_OK)
+        lt48_programmer_progress_publish_internal(
+            programmer, LT48_EXECUTION_COMPLETE, 0u, 0u, 1u, 1u, 1u);
     return status;
 }
 

@@ -2,7 +2,7 @@
   <img src="custom/Free48.png" alt="Free48" width="240">
 </p>
 
-# Free48 0.8.3
+# Free48 0.8.4
 
 Free48 is a Linux programmer application for **LabTool-48 and LabTool-48UXP**,
 maintained by **ZorroDJ, Northern Italy**. It started as a collection of patches
@@ -14,9 +14,11 @@ parallel-port support alongside USB.
 · [Build from source](#build-from-source)
 · [Upstream LT48UXP](https://github.com/ashurbanipal-labs/lt48uxp)
 
-Version **0.8.3** fixes parallel byte-transfer ordering and checked Verify
-transfers. Subsequent patches increment the third component (0.8.4, 0.8.5, ...)
-until the 1.0 release.
+Version **0.8.4** fixes parallel EPROM Auto-ID routing and reports SPI/page
+transfer progress in bytes. These paths have offline regression coverage;
+physical parallel Auto-ID and SPI/page progress checks still need tester
+feedback. Further patches increment the third component (0.8.5, 0.8.6, ...)
+until 1.0.
 
 This is an **open hardware-testing beta**. In particular, owners of classic
 LabTool-48 2.x programmers are invited to try devices supported by Free48's
@@ -39,6 +41,9 @@ device's available source-defined operations on either parallel transport.
   output file does not block the parallel READ or get silently overwritten.
 - Keyboard-friendly device selection: focus starts in the device-name field;
   double-clicking a result confirms it and closes the selector.
+- Auto-ID uses the selected USB or parallel transport and resumes after a
+  successful connection. SPI/page data progress is measured in bytes rather
+  than displaying an unknown `0/0` transaction count throughout the transfer.
 - A project-authored USB identity applet that preserves the monitor's internal
   RAM and registers, avoiding corruption of subsequent device operations.
 - Free48 branding and About dialog, plus the earlier file-dialog, last-device,
@@ -57,11 +62,11 @@ coverage and per-entry qualification attributes.
 
 ## Install the `.deb`
 
-Download `free48_0.8.3_amd64.deb` from the
+Download `free48_0.8.4_amd64.deb` from the
 [Free48 release page](https://github.com/ZorroDJ/lt48uxp/releases), then run:
 
 ```bash
-sudo apt install ./free48_0.8.3_amd64.deb
+sudo apt install ./free48_0.8.4_amd64.deb
 ```
 
 Launch **Free48** from the application menu, or run `labtool48-gtk`.
@@ -98,10 +103,10 @@ parallel port; ordinary USB-to-printer adapters are not equivalent.
 ### Portable archive
 
 An extract-and-run archive is also generated, named
-`free48-0.8.3-ubuntu26.10-amd64.tar.gz` for the Ubuntu 26.10 build:
+`free48-0.8.4-ubuntu26.10-amd64.tar.gz` for the Ubuntu 26.10 build:
 
 ```bash
-tar -xzf free48-0.8.3-ubuntu26.10-amd64.tar.gz
+tar -xzf free48-0.8.4-ubuntu26.10-amd64.tar.gz
 cd free48
 ./start-free48
 ./free48-cli version --json
@@ -186,6 +191,10 @@ of the finished `.deb`. Packaging performs no programmer operations.
 Remove every chip and adapter before running the empty-socket test. Full
 parallel pin-test regression remains pending; successful digital readback does
 not measure analogue voltages or prove socket/fixture continuity.
+
+The dedicated EPROM Read paths report explicitly that the shared socket-contact
+precheck is not run there; source-specific checks may still apply. A completed
+READ or an all-FF image alone does not prove that a chip is present.
 
 **Help → Help Topics (F1)** follows the active GTK light/dark theme and opens
 without automatically selecting and highlighting the whole help text.

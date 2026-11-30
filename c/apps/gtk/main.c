@@ -626,6 +626,8 @@ typedef struct catalogue_task_result {
 
 typedef struct eprom_auto_id_task {
     char *installation_path;
+    char *parallel_path;
+    unsigned parallel_kind;
     uint8_t bus;
     uint8_t address;
     unsigned timeout_ms;
@@ -1049,6 +1051,7 @@ static void read_task_result_free(gpointer data);
 static void prepare_read(GtkButton *button, gpointer user_data);
 static void execute_prepared_operation(app_widgets *widgets);
 static void plan_eprom_auto_id(GtkButton *button, gpointer user_data);
+static void start_eprom_auto_id(app_widgets *widgets, guint connecting_tasks);
 static void fx2_start_automatic(app_widgets *widgets);
 static void refresh_programmers(GtkButton *button, gpointer user_data);
 static void operation_progress_present(
@@ -1283,12 +1286,13 @@ static void operation_selection_changed(
             read_qualified && parallel_read_gold_verified(widgets) ?
             "Classic 2.20 parallel Read is gold-verified for this EPROM. "
             "The result is captured in the device buffer; use Save to write "
-            "a file." : read_qualified ?
-            "Source-bound Read plan available on classic parallel/nibble. "
+            "a file. Shared socket-contact precheck is not run on this Read path." : read_qualified ?
+            "Source-bound Read plan available on the selected parallel transport. "
             "This device has not been gold-verified on the parallel link. "
-            "The result is captured in the device buffer." :
-            "Source operations use the same plans as USB over the classic "
-            "parallel/nibble bridge; unsupported packet forms fail explicitly. "
+            "The result is captured in the device buffer. "
+            "Shared socket-contact precheck is not run on this Read path." :
+            "Source operations use the same plans as USB over the selected "
+            "parallel transport; unsupported packet forms fail explicitly. "
             "Use the source preflight for this operation.");
         return;
     }
@@ -4568,6 +4572,39 @@ static int programmer_target(
     return 1;
 }
 
+static gboolean selected_programmer_ready(const app_widgets *widgets) {
+    if (widgets->selected_parallel_path != NULL)
+        return widgets->parallel_ready &&
+            (widgets->selected_parallel_kind == PARALLEL_CLASSIC_NIBBLE ||
+             widgets->selected_parallel_kind == PARALLEL_UXP_BIDIRECTIONAL);
+    return widgets->has_selected_programmer && widgets->programmer_ready;
+}
+
+static void resume_pending_hardware_action(app_widgets *widgets) {
+    int pending = widgets->pending_hardware_action;
+    widgets->pending_hardware_action = PENDING_HARDWARE_NONE;
+    if (widgets->close_pending) return;
+    if (pending == PENDING_HARDWARE_PREPARE_READ)
+        prepare_read(NULL, widgets);
+    else if (pending == PENDING_HARDWARE_EXECUTE)
+        execute_read(NULL, widgets);
+    else if (pending == PENDING_HARDWARE_AUTO_ID)
+        /* The completed connection GTask still counts until its callback
+         * returns. It has already closed its hardware handle. */
+        start_eprom_auto_id(widgets, 1u);
+}
+
+static void fail_pending_hardware_action(app_widgets *widgets,
+                                         const char *message) {
+    int pending = widgets->pending_hardware_action;
+    widgets->pending_hardware_action = PENDING_HARDWARE_NONE;
+    if (pending == PENDING_HARDWARE_AUTO_ID) {
+        gtk_label_set_text(GTK_LABEL(widgets->device_status), message);
+        gtk_label_set_text(GTK_LABEL(widgets->auto_id_status), message);
+        gtk_widget_set_sensitive(widgets->auto_id_button, TRUE);
+    }
+}
+
 /* Diagnostics must use the same transport selected in Machine: USB or the
  * identified classic parallel reader. */
 static int diagnostics_target(
@@ -4935,7 +4972,8 @@ static void programmer_init_finished(
     widgets->programmer_initializing = 0;
     gtk_widget_set_sensitive(widgets->programmer_initialize_button, TRUE);
     if (result == NULL) {
-        widgets->pending_hardware_action = PENDING_HARDWARE_NONE;
+        fail_pending_hardware_action(widgets,
+            "Transport readiness did not return a result");
         gtk_label_set_text(GTK_LABEL(widgets->programmer_status),
                            "Transport readiness did not return a result");
         return;
@@ -4946,6 +4984,11 @@ static void programmer_init_finished(
         g_free(result);
         if (widgets->selected_parallel_path != NULL)
             parallel_probe_start(widgets);
+        else if (widgets->has_selected_programmer)
+            programmer_initialize(NULL, widgets);
+        else
+            fail_pending_hardware_action(widgets,
+                "No programmer target remains selected");
         return;
     }
     if (result->identity_status == LT48_OK &&
@@ -4958,8 +5001,6 @@ static void programmer_init_finished(
         widgets->has_reader_identity = 1;
     }
     if (result->status == LT48_OK && result->identity_status == LT48_OK) {
-        int pending = widgets->pending_hardware_action;
-        widgets->pending_hardware_action = PENDING_HARDWARE_NONE;
         widgets->programmer_ready = 1;
         char *identity = programmer_identity_text(result);
         message = g_strdup_printf("%s — programmer ready", identity);
@@ -4980,12 +5021,7 @@ static void programmer_init_finished(
         }
         g_free(message);
         g_free(result);
-        if (pending == PENDING_HARDWARE_PREPARE_READ)
-            prepare_read(NULL, widgets);
-        else if (pending == PENDING_HARDWARE_EXECUTE)
-            execute_read(NULL, widgets);
-        else if (pending == PENDING_HARDWARE_AUTO_ID)
-            plan_eprom_auto_id(NULL, widgets);
+        resume_pending_hardware_action(widgets);
         return;
     } else if (widgets->selected_programmer_product_id ==
                    LT48_USB_PRODUCT_ID_COLD &&
@@ -4998,7 +5034,6 @@ static void programmer_init_finished(
     } else {
         int had_pending =
             widgets->pending_hardware_action != PENDING_HARDWARE_NONE;
-        widgets->pending_hardware_action = PENDING_HARDWARE_NONE;
         widgets->programmer_ready = 0;
         if (result->status == LT48_BUSY) {
             message = g_strdup_printf(
@@ -5033,6 +5068,7 @@ static void programmer_init_finished(
             gtk_label_set_text(GTK_LABEL(widgets->footer_programmer), message);
         if (had_pending && widgets->read_preparation != NULL)
             gtk_label_set_text(GTK_LABEL(widgets->read_preparation), message);
+        fail_pending_hardware_action(widgets, message);
     }
     gtk_label_set_text(GTK_LABEL(widgets->programmer_status), message);
     g_free(message);
@@ -5132,7 +5168,11 @@ static void parallel_probe_finished(GObject *source, GAsyncResult *async_result,
     char *message;
     (void)source;
     widgets->programmer_initializing = 0;
-    if (result == NULL) return;
+    if (result == NULL) {
+        fail_pending_hardware_action(widgets,
+            "Parallel programmer probe did not return a result");
+        return;
+    }
     if (g_strcmp0(widgets->selected_parallel_path, result->path) != 0 ||
         widgets->selected_parallel_kind != result->kind) {
         parallel_probe_result_free(result);
@@ -5140,6 +5180,9 @@ static void parallel_probe_finished(GObject *source, GAsyncResult *async_result,
             parallel_probe_start(widgets);
         else if (widgets->has_selected_programmer)
             programmer_initialize(NULL, widgets);
+        else
+            fail_pending_hardware_action(widgets,
+                "No programmer target remains selected");
         return;
     }
     {
@@ -5205,8 +5248,11 @@ static void parallel_probe_finished(GObject *source, GAsyncResult *async_result,
         gtk_label_set_text(GTK_LABEL(widgets->read_preparation), message);
     refresh_operation_dropdown(widgets);
     update_operation_controls(widgets);
+    if (!widgets->parallel_ready)
+        fail_pending_hardware_action(widgets, message);
     g_free(message);
     parallel_probe_result_free(result);
+    if (widgets->parallel_ready) resume_pending_hardware_action(widgets);
 }
 
 static void parallel_probe_start(app_widgets *widgets) {
@@ -6241,6 +6287,7 @@ static void eprom_auto_id_task_free(gpointer data) {
     eprom_auto_id_task *request = data;
     if (request == NULL) return;
     g_free(request->installation_path);
+    g_free(request->parallel_path);
     g_free(request);
 }
 
@@ -6292,11 +6339,16 @@ static void eprom_auto_id_worker(
     (void)cancellable;
     result->status = lt48_auto_id_eprom_prepare(
         request->bus, request->address, 1, 0, 0u, &preparation);
-    if (result->status == LT48_OK)
+    if (result->status == LT48_OK && request->parallel_path != NULL)
+        result->status = lt48_programmer_open_parallel_kind(
+            request->parallel_path, request->parallel_kind,
+            request->timeout_ms, &programmer);
+    else if (result->status == LT48_OK) {
         result->status = lt48_context_create(&context);
-    if (result->status == LT48_OK)
-        result->status = lt48_programmer_open(
-            context, request->bus, request->address, &programmer);
+        if (result->status == LT48_OK)
+            result->status = lt48_programmer_open(
+                context, request->bus, request->address, &programmer);
+    }
     if (result->status == LT48_OK)
         result->status = lt48_programmer_transport_initialize(
             programmer, request->timeout_ms, &transport);
@@ -6440,12 +6492,26 @@ static void eprom_auto_id_finished(
 
 static void plan_eprom_auto_id(GtkButton *button, gpointer user_data) {
     app_widgets *widgets = user_data;
+    (void)button;
+    start_eprom_auto_id(widgets, 0u);
+}
+
+static void start_eprom_auto_id(app_widgets *widgets, guint connecting_tasks) {
     eprom_auto_id_task *request;
     GTask *task;
-    uint8_t bus;
-    uint8_t address;
+    uint8_t bus = 0u;
+    uint8_t address = 0u;
     const char *path;
-    (void)button;
+    gboolean ready = selected_programmer_ready(widgets);
+    gboolean connecting = widgets->programmer_initializing && !ready;
+    if (widgets->close_pending) return;
+    if (widgets->read_cancellable != NULL ||
+        (widgets->active_background_tasks > connecting_tasks && !connecting)) {
+        gtk_label_set_text(GTK_LABEL(widgets->auto_id_status),
+            "Wait for the current task to finish before Auto-ID.");
+        gtk_window_present(widgets->auto_id_window);
+        return;
+    }
     clear_list(widgets->auto_id_vendor_list);
     clear_list(widgets->auto_id_list);
     if (widgets->auto_id_candidate_evidence != NULL)
@@ -6454,16 +6520,22 @@ static void plan_eprom_auto_id(GtkButton *button, gpointer user_data) {
     gtk_label_set_text(GTK_LABEL(widgets->auto_id_status),
                        "Identifying the inserted EPROM…");
     gtk_window_present(widgets->auto_id_window);
-    if (!widgets->programmer_ready) {
+    if (!ready) {
         widgets->pending_hardware_action = PENDING_HARDWARE_AUTO_ID;
         gtk_label_set_text(GTK_LABEL(widgets->device_status),
                            "Programmer was not ready; probing and connecting now…");
         gtk_label_set_text(GTK_LABEL(widgets->auto_id_status),
                            "Programmer was not ready; probing and connecting now…");
-        refresh_programmers(NULL, widgets);
+        if (!widgets->programmer_initializing) {
+            if (widgets->selected_parallel_path != NULL)
+                parallel_probe_start(widgets);
+            else
+                refresh_programmers(NULL, widgets);
+        }
         return;
     }
-    if (!programmer_target(widgets, &bus, &address)) {
+    if (widgets->selected_parallel_path == NULL &&
+        !programmer_target(widgets, &bus, &address)) {
         gtk_label_set_text(GTK_LABEL(widgets->device_status),
                            "No exact programmer target is available");
         gtk_label_set_text(GTK_LABEL(widgets->auto_id_status),
@@ -6473,6 +6545,8 @@ static void plan_eprom_auto_id(GtkButton *button, gpointer user_data) {
     path = gtk_editable_get_text(GTK_EDITABLE(widgets->installation_entry));
     request = g_new0(eprom_auto_id_task, 1);
     request->installation_path = g_strdup(path);
+    request->parallel_path = g_strdup(widgets->selected_parallel_path);
+    request->parallel_kind = widgets->selected_parallel_kind;
     request->bus = bus;
     request->address = address;
     request->timeout_ms = 2000u;
@@ -9893,6 +9967,7 @@ static void parallel_read_worker(GTask *task, gpointer source_object,
             "PARALLEL READ COMPLETE — %zu bytes captured into the device "
             "buffer\n%s; %s; SHA-256 %s\n"
             "Power-off, idle FPGA and monitor recheck passed. "
+            "Shared socket-contact precheck was not run on this Read path. "
             "Catalogue ID is not proof of chip identity.%s",
             request->read_size,
             request->parallel_kind == PARALLEL_UXP_BIDIRECTIONAL ?
@@ -9986,7 +10061,8 @@ static void start_parallel_read(app_widgets *widgets) {
     gtk_widget_set_sensitive(widgets->read_cancel_button, FALSE);
     gtk_label_set_text(GTK_LABEL(widgets->read_preparation),
         "Reading device over parallel; source cleanup and "
-        "monitor recheck are mandatory. No mid-read cancellation.");
+        "monitor recheck are mandatory. Shared socket-contact precheck is "
+        "not run on this Read path. No mid-read cancellation.");
     operation_progress_present(widgets, "Parallel device Read",
         "Reading device; operation finishes with powered cleanup, "
         "FPGA idle and monitor recheck.");
@@ -10386,6 +10462,8 @@ static void execute_read_worker(
     message = g_strdup_printf(
         "READ COMPLETE — %zu bytes written exclusively to %s\n"
         "Read range 0x%x..0x%x is also retained in the resident buffer.\n"
+        "Shared socket-contact precheck was not run on this Read path; "
+        "source-specific checks may still apply.\n"
         "Readiness acknowledgements %02x/%02x · operation and cleanup "
         "succeeded · no recovery used",
         read_size, request->output, read_start,
@@ -10496,7 +10574,9 @@ static gboolean poll_read_progress(gpointer user_data) {
                G_SOURCE_REMOVE : G_SOURCE_CONTINUE;
     switch (progress.stage) {
     case LT48_EXECUTION_READ_OPERATION:
-        if (parallel) message = g_strdup_printf(
+        if (progress.total_transactions == 0u)
+            message = g_strdup("Initializing device — waiting for data-transfer progress…");
+        else if (parallel) message = g_strdup_printf(
             "Parallel Read running — transaction %zu/%zu. "
             "Mandatory cleanup follows; no mid-read cancellation.",
             progress.completed_transactions, progress.total_transactions);
@@ -10511,7 +10591,9 @@ static gboolean poll_read_progress(gpointer user_data) {
         const char *phase = lt48_m37_cleanup_phase_name(
             (lt48_m37_cleanup_phase)progress.cleanup_phase
         );
-        message = g_strdup_printf(
+        if (progress.cleanup_phase_count == 0u)
+            message = g_strdup("Finalizing device operation — mandatory cleanup is running…");
+        else message = g_strdup_printf(
             "Mandatory recovery %zu/%zu: %s — transaction %zu/%zu. "
             "Cancellation is suppressed until cleanup completes.",
             progress.cleanup_phase_index, progress.cleanup_phase_count,
@@ -10528,6 +10610,11 @@ static gboolean poll_read_progress(gpointer user_data) {
         break;
     case LT48_EXECUTION_COMPLETE:
         message = g_strdup("Hardware owner completed; collecting final result…");
+        break;
+    case LT48_EXECUTION_DEVICE_DATA:
+        message = g_strdup_printf(
+            "Transferring device data — %zu/%zu bytes. Mandatory cleanup follows.",
+            progress.completed_transactions, progress.total_transactions);
         break;
     case LT48_EXECUTION_AUTO_ID_OPERATION:
         message = g_strdup_printf(
@@ -10567,9 +10654,10 @@ static gboolean poll_read_progress(gpointer user_data) {
                 double fraction = (double)progress.completed_transactions /
                     (double)progress.total_transactions;
                 char *progress_text = g_strdup_printf(
-                    "%.0f%% (%zu / %zu)", MIN(fraction, 1.0) * 100.0,
+                    "%.0f%% (%zu / %zu%s)", MIN(fraction, 1.0) * 100.0,
                     progress.completed_transactions,
-                    progress.total_transactions);
+                    progress.total_transactions,
+                    progress.stage == LT48_EXECUTION_DEVICE_DATA ? " bytes" : "");
                 gtk_progress_bar_set_fraction(bar, MIN(fraction, 1.0));
                 gtk_progress_bar_set_text(bar, progress_text);
                 g_free(progress_text);
@@ -13377,7 +13465,13 @@ static void operation_execute_finished(
     }
     gtk_label_set_text(GTK_LABEL(widgets->read_preparation),
         result == NULL ? "Operation failed without a result" : result->message);
-    if (result != NULL) statistics_record(widgets, result->status);
+    if (result != NULL) {
+        statistics_record(widgets, result->status);
+        if (result->status == LT48_OK && widgets->operation_progress_bar != NULL) {
+            gtk_progress_bar_set_fraction(GTK_PROGRESS_BAR(widgets->operation_progress_bar), 1.0);
+            gtk_progress_bar_set_text(GTK_PROGRESS_BAR(widgets->operation_progress_bar), "Complete");
+        }
+    }
     operation_execute_result_free(result);
     if (widgets->progress_source_id != 0u) {
         g_source_remove(widgets->progress_source_id);

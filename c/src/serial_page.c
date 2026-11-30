@@ -365,6 +365,13 @@ typedef struct page_session {
     unsigned char *config_image;uint32_t volts[4];
     lt48_compile_variable vars[8];uint32_t mode;unsigned protect;
 } page_session;
+
+static void serial_progress(page_session *s,lt48_execution_stage stage,
+    size_t completed,size_t total) {
+    if(s->api->progress)
+        s->api->progress(s->context,stage,completed,total,0u,0u,0u);
+}
+
 static lt48_status run(page_session *s,unsigned op) {
     lt48_runtime_options options={0};lt48_runtime_buffer_seed seeds[31];size_t count=0;
     lt48_runtime_machine *machine=NULL;lt48_runtime_result *result=NULL;
@@ -492,15 +499,23 @@ static lt48_status cycle(page_session *s,unsigned mode,uint32_t start,size_t len
      * Start at the containing pair and discard its first stream byte for an
      * odd range; keep the original workers and paired-lane order unchanged. */
     if(mode!=2 && s->r->extra==&sphe3_profiles[1]){prefix=start&1u;wire_start=start-(uint32_t)prefix;}
+    size_t transfer_total=prefix+length;
+    serial_progress(s,LT48_EXECUTION_READ_OPERATION,0u,0u);
     for(unsigned j=0;j<4;j++)s->buffers[0][j]=(unsigned char)(wire_start>>(8*j));
     s->mode=mode==2?2:1;
     for(size_t i=0;i<s->r->var_count;i++)if(s->vars[i].variable_id==0)s->vars[i].value=vcc;
     lt48_status status=s->r->i2c_config?run(s,0):LT48_OK;
     if(status==LT48_OK)status=run(s,2);
     out->completed_bytes=0;
+    if(status==LT48_OK)serial_progress(s,LT48_EXECUTION_DEVICE_DATA,0u,transfer_total);
     while(status==LT48_OK && prefix) {
         unsigned char discard[256];size_t n=prefix>sizeof(discard)?sizeof(discard):prefix;
-        status=block(s,0x43,discard,n,NULL);prefix-=n;
+        status=block(s,0x43,discard,n,NULL);
+        if(status==LT48_OK){
+            prefix-=n;
+            serial_progress(s,LT48_EXECUTION_DEVICE_DATA,
+                transfer_total-length-prefix,transfer_total);
+        }
     }
     for(size_t offset=0;status==LT48_OK&&offset<length;) {
         size_t n=length-offset;if(n>s->r->page_size)n=s->r->page_size;unsigned char bytes[512];
@@ -521,7 +536,11 @@ static lt48_status cycle(page_session *s,unsigned mode,uint32_t start,size_t len
                     out->mismatch_count++;
                 }
         }
-        if(status==LT48_OK){offset+=n;out->completed_bytes=offset;}
+        if(status==LT48_OK){
+            offset+=n;out->completed_bytes=offset;
+            serial_progress(s,LT48_EXECUTION_DEVICE_DATA,
+                transfer_total-length+offset,transfer_total);
+        }
     }
     if(status==LT48_OK) {
         const unsigned char finish[]={0,0};unsigned char reply[512]={0};
@@ -713,7 +732,12 @@ static lt48_status serial_page_execute_impl(const lt48_serial_page_resources *r,
         for(unsigned i=0;i<r->extra->field_count;i++)s.config[s.config_count++]=(lt48_runtime_configuration_value){-1,r->extra->fields[i][0],r->extra->fields[i][1],0};
         if(r->extra->image_size){s.config_image=malloc(r->extra->image_size);if(!s.config_image){free(pending);free(desired);return LT48_NO_MEMORY;}memset(s.config_image,255,r->extra->image_size);}
     }
-    status=lt48_runtime_transport_session_create(api,context,&s.wire);
+    /* Incremental controller plans have no operation-wide transaction total.
+     * Do not let their short flushes overwrite the long transfer's byte
+     * progress with 0/0. I/O/cancellation remain identical; publish whole
+     * data-block progress explicitly in cycle(). */
+    lt48_protocol_transport wire_api=*api;wire_api.progress=NULL;
+    status=lt48_runtime_transport_session_create(&wire_api,context,&s.wire);
     if(status!=LT48_OK){free(s.config_image);free(pending);free(desired);return status;}
     status=setup(&s);
     if(status==LT48_OK && r->nor && r->wave[9]) {
@@ -786,7 +810,8 @@ static lt48_status serial_page_execute_impl(const lt48_serial_page_resources *r,
     if(status==LT48_OK && r->i2c_config && writing){unsigned actual=0;status=i2c_settings_read(&s,&actual);if(status==LT48_OK && actual!=saved_i2c)status=LT48_DEVICE_MISMATCH;}
     out->operation_status=status;
     lt48_runtime_transport_session_close(s.wire);s.wire=NULL;
-    lt48_protocol_transport cleanup=*api;cleanup.cancelled=NULL;s.api=&cleanup;
+    serial_progress(&s,LT48_EXECUTION_READ_RECOVERY,0u,0u);
+    lt48_protocol_transport cleanup=*api;cleanup.cancelled=NULL;cleanup.progress=NULL;s.api=&cleanup;
     out->cleanup_status=lt48_runtime_transport_session_create(&cleanup,context,&s.wire);
     if(out->cleanup_status==LT48_OK) {
         const unsigned char stop[]={0,0};unsigned char reply[512]={0};

@@ -1795,7 +1795,10 @@ typedef enum lt48_execution_stage {
     LT48_EXECUTION_INTERFACE_RELEASE = 3,
     LT48_EXECUTION_COMPLETE = 4,
     LT48_EXECUTION_AUTO_ID_OPERATION = 5,
-    LT48_EXECUTION_AUTO_ID_FINALIZATION = 6
+    LT48_EXECUTION_AUTO_ID_FINALIZATION = 6,
+    /* completed_transactions/total_transactions contain transferred bytes
+     * in this stage; the structure layout is unchanged for existing callers. */
+    LT48_EXECUTION_DEVICE_DATA = 7
 } lt48_execution_stage;
 
 typedef struct lt48_execution_progress {

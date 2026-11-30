@@ -186,6 +186,18 @@ static lt48_status transport_write_impl(void *context,uint8_t endpoint,
                 s->command_byte,s->reply+i);
         if(status==LT48_OK)s->reply_size=s->packet_size;
         break;
+    case 0x09:
+        /* Native0691: select input (code|2), sample data bit0, repeat.
+         * Auto Select EPROM uses this for the manufacturer/device signature. */
+        if(size<2u || !data[1] || data[1]>size-2u ||
+           data[1]>s->packet_size-2u)return LT48_FORMAT_ERROR;
+        ack(s);
+        for(size_t i=0;i<data[1] && status==LT48_OK;i++){
+            uint8_t value=0;
+            status=read_cycle(s,DATA_THEN_READ,(uint8_t)(data[i+2u]|2u),&value);
+            if(status==LT48_OK)s->reply[i+2u]=(uint8_t)(value&1u);
+        }
+        break;
     case 0x0d: {
         uint8_t value=0;
         if(size<2u || data[1]>1u)return LT48_FORMAT_ERROR;

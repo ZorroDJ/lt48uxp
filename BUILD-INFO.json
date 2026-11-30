@@ -1,15 +1,15 @@
 {
   "project": "Free48",
-  "release": "0.8.5",
+  "release": "0.8.6",
   "release_channel": "beta",
   "publication": "GitHub publishing requires explicit user approval.",
-  "version_policy": "Increment the third component for each subsequent patch (next: 0.8.6) until the 1.0 release.",
+  "version_policy": "Increment the third component for each subsequent patch (next: 0.8.7) until the 1.0 release.",
   "target": "Ubuntu 26.10 amd64",
   "source_upstream_commit": "71bd7796ba95da23ebd3d510f9d3fb463540b37b",
   "new_device_lib": "1.0.710",
   "support_union": 15768,
   "hardware_test_claims": "Source-specific USB and parallel EPROM READs compared against independent images. Classic 2.20/27512 Verify passed at requested 475/500/525 cV and rejected an intentionally wrong expected byte with successful cleanup. Full parallel digital-pin regression and other chip/operation qualification remain pending. Packaging performs no hardware operations.",
-  "current_patch_hardware_status": "0.8.5 changes the GUI only. Physical parallel Auto-ID and SPI/page progress regression from 0.8.4 remain pending.",
+  "current_patch_hardware_status": "0.8.6 watchdog renewal and LED changes have offline regression coverage; physical retesting remains pending, including parallel Auto-ID and SPI/page progress from 0.8.4.",
   "vendor_inputs_included": false,
   "source_included": true,
   "qualification": "docs/SOCKET_CONTACT_CHECK.md; docs/HARDWARE_SELF_TEST.md; docs/GUI_OPERATIONS_AUDIT.md; docs/SUPPORTED_DEVICES.md"

@@ -5,6 +5,14 @@ Vendor databases, Windows executables, USB firmware and vendor FPGA/app-let
 payloads remain bring-your-own. Device counts include aliases/package variants;
 audit qualification does not mean every device was physically tested.
 
+## Free48 0.8.6 — 2026-11-30 (open beta)
+
+- Imported from lt48uxp commit ae8fbd2: renew the FX2 watchdog between complete
+  serial/page blocks and initialize it before LED commands.
+- Update final LED status and GUI messages: Good on success, Error attempted
+  on failure, off requested on cancellation. Include upstream's offline LED
+  watchdog regression test.
+
 ## Free48 0.8.5 — 2026-11-30 (open beta)
 
 - Keep repeated device-selection and settings-change hints out of the

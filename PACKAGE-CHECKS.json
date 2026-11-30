@@ -1,6 +1,6 @@
 {
   "project": "Free48",
-  "version": "0.8.5",
+  "version": "0.8.6",
   "architecture": "amd64",
   "build_distribution": "Ubuntu 26.10",
   "depends": "libc6 (>= 2.38), libglib2.0-0t64 (>= 2.76.0), libgtk-4-1 (>= 4.12.0), libusb-1.0-0 (>= 2:1.0.16)",
@@ -13,7 +13,9 @@
     "portable CLI launcher",
     "apt-get simulated installation on build host",
     "104 original-FX2 transfer-cycle comparisons against the packaged library",
-    "complete simulated Auto-ID signatures and empty sockets on nibble/byte backends"
+    "complete simulated Auto-ID signatures and empty sockets on nibble/byte backends",
+    "LED commands renew an expired watchdog for all eight indicator masks",
+    "serial/page read/error/cancel/cleanup and 24-second simulated read with block-boundary watchdog renewal"
   ],
   "hardware_operations": false,
   "gtk_version": "4.24.1",
@@ -22,7 +24,7 @@
   "vendor_inputs_included": false,
   "local_research_included": false,
   "artifacts": {
-    "free48_0.8.5_amd64.deb": "37c1fd51fa73be200db4f6c7454b8d91c74128d52ce56531f96b0c6a77a12836",
-    "free48-0.8.5-ubuntu26.10-amd64.tar.gz": "3e412c7a1654d22c440bdfb2c7a2d741df675d72054510bc78b4dc0d4dccee1e"
+    "free48_0.8.6_amd64.deb": "efb09b57f45ea9e62c11e0a9e9e6017d8208dbb2ca8c80376ad06392344b0d00",
+    "free48-0.8.6-ubuntu26.10-amd64.tar.gz": "abeac1f9871a896683d29a3052c114d4a3c1f3b07b11e363a504e365c5632d27"
   }
 }

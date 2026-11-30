@@ -15967,9 +15967,10 @@ static void led_test_worker(GTask *task, gpointer source, gpointer data, GCancel
         status = lt48_programmer_set_indicators(programmer, mask, request->timeout_ms);
         if (status == LT48_OK) g_usleep(500000);
     }
-    /* Always attempt to clear LEDs, including after cancellation or failure. */
+    /* Always attempt final indication, including after cancellation or failure. */
     if (programmer) {
-        lt48_status cleanup = lt48_programmer_set_indicators(programmer, 0, request->timeout_ms);
+        unsigned final_mask = status == LT48_OK ? 4u : status == LT48_CANCELLED ? 0u : 2u;
+        lt48_status cleanup = lt48_programmer_set_indicators(programmer, final_mask, request->timeout_ms);
         if (status == LT48_OK) status = cleanup;
     }
     lt48_programmer_close(programmer); lt48_context_destroy(context);
@@ -15981,8 +15982,9 @@ static void led_test_finished(GObject *source, GAsyncResult *result, gpointer da
     (void)source;
     gtk_widget_set_sensitive(widgets->diagnostics_run_button, TRUE);
     widgets->programmer_initializing = 0;
-    char *message = status == LT48_OK ? g_strdup("LED command sequence completed: Busy, Error, Good, off. Confirm the visible lights; this is not a full hardware self-test.") :
-        g_strdup_printf("LED test failed: %s. Check transport readiness/FX2 firmware; LED clearing was attempted. Firmware and pin tests were not run.", lt48_status_string(status));
+    char *message = status == LT48_OK ? g_strdup("LED command sequence completed: Busy, Error, Good; Good left on. Confirm the visible lights; this is not a full hardware self-test.") :
+        status == LT48_CANCELLED ? g_strdup("LED test cancelled; indicators requested off.") :
+        g_strdup_printf("LED test failed: %s. Check transport readiness/FX2 firmware and the Error indicator. Firmware and pin tests were not run.", lt48_status_string(status));
     gtk_label_set_text(GTK_LABEL(widgets->diagnostics_status), message); g_free(message);
 }
 static void led_test_clicked(GtkButton *button, gpointer data) {
@@ -16147,7 +16149,8 @@ static GtkWidget *build_diagnostics_page(app_widgets *widgets) {
     GtkWidget *help = gtk_button_new_with_label("Help");
     GtkWidget *done = gtk_button_new_with_label("Done");
     GtkWidget *hardware_notice = gtk_label_new(
-        "The LED test cycles Busy, Error, Good, then off. It does not drive socket "
+        "The LED test cycles Busy, Error, Good and leaves Good on after success. "
+        "It does not drive socket "
         "pins or change programmer identity/security data. Empty-socket testing below "
         "drives digital pins. DAC and parallel interface tests remain unavailable."
     );

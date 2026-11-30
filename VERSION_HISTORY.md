@@ -5,6 +5,22 @@ Vendor databases, Windows executables, USB firmware and vendor FPGA/app-let
 payloads remain bring-your-own. Device counts include aliases/package variants;
 audit qualification does not mean every device was physically tested.
 
+## 0.1.0-test.20261130.1 — 2026-11-30
+
+- Renew the serial Page engine's bridge watchdog between complete data blocks,
+  allowing long reads on slower bridges without removing timeout protection.
+- Initialize the bridge watchdog for LED commands, including after a previous
+  communication test has expired.
+- Finish the GUI LED test with green Good on success and red Error on failure;
+  cancellation leaves the indicators off.
+- Investigated the MX25L8005/MX25L8006E ID report: both parts have the same
+  documented IDs. Existing mismatched-ID rejection and explicit Ignore were
+  exercised; no identification bypass was added.
+
+Custom firmware approval remains a proposed extension; the original-image
+verification policy is unchanged. Offline tests passed; contributor hardware
+retesting is requested.
+
 ## 0.1.0-test.20261124.1 — 2026-11-24
 
 ### Added

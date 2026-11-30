@@ -763,6 +763,10 @@ lt48_status lt48_programmer_set_indicators(
     programmer->execution_active = 1;
     programmer->execution_timeout_ms = timeout_ms;
     lt48_status status = lt48_runtime_transport_session_create(&transport, programmer, &session);
+    /* The FX2 watchdog survives a previous operation/session. Start a fresh
+     * window before the LED queue, even after an expired communication test. */
+    if (status == LT48_OK)
+        status = lt48_runtime_transport_session_wave_watchdog(session, 5000, 0);
     if (status == LT48_OK)
         status = lt48_runtime_transport_session_controller_write(session, command, sizeof(command));
     if (status == LT48_OK) status = lt48_runtime_transport_session_flush(session);

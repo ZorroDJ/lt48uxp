@@ -14782,9 +14782,10 @@ static void led_test_worker(GTask *task, gpointer source, gpointer data, GCancel
         status = lt48_programmer_set_indicators(programmer, mask, request->timeout_ms);
         if (status == LT48_OK) g_usleep(500000);
     }
-    /* Always attempt to clear LEDs, including after cancellation or failure. */
+    /* Always attempt final indication, including after cancellation or failure. */
     if (programmer) {
-        lt48_status cleanup = lt48_programmer_set_indicators(programmer, 0, request->timeout_ms);
+        unsigned final_mask = status == LT48_OK ? 4u : status == LT48_CANCELLED ? 0u : 2u;
+        lt48_status cleanup = lt48_programmer_set_indicators(programmer, final_mask, request->timeout_ms);
         if (status == LT48_OK) status = cleanup;
     }
     lt48_programmer_close(programmer); lt48_context_destroy(context);

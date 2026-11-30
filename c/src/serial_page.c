@@ -449,7 +449,12 @@ static lt48_status flag(page_session *s,unsigned opcode,unsigned *value) {
 static lt48_status block(page_session *s,unsigned opcode,unsigned char *data,size_t n,unsigned char *reply) {
     unsigned char p[6]={(unsigned char)opcode,(unsigned char)(n/512),(unsigned char)(n/512>>8),
         (unsigned char)(n%512),(unsigned char)(n%512>>8),opcode==0x48?1:0};
-    lt48_status status=cmd(s,p,6,NULL);
+    /* A complete array read may take minutes on a custom bridge. Bound each
+     * block, not the whole stream: renew only between complete USB commands,
+     * never between a block header, its payload and its completion reply.
+     * Flush the queued renewal even though no compact interpreter is active. */
+    lt48_status status=lt48_runtime_transport_session_wave_watchdog(s->wire,10000,0);
+    if(status==LT48_OK)status=cmd(s,p,6,NULL);
     if(status==LT48_OK)status=transfer(s,opcode==0x43,opcode==0x43?0x88:4,data,n);
     if(status==LT48_OK&&reply)status=transfer(s,1,0x88,reply,512);
     return status;

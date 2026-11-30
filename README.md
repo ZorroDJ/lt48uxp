@@ -1,6 +1,6 @@
 # LT48UXP — independent Linux programmer software
 
-Build **0.1.0-test.20261124.1**, Ubuntu **26.04 amd64**. Limited-test prerelease.
+Build **0.1.0-test.20261130.1**, Ubuntu **26.04 amd64**. Limited-test prerelease.
 This repository now includes the project's native C library, CLI, GTK 4 GUI,
 authored NewDeviceLib and a standalone CMake build. The existing `fpga-idle/`
 project-generated Verilog study is retained.
@@ -10,10 +10,10 @@ are supplied.** Obtain your own matching resources separately. The source public
 
 ## Install the Ubuntu package
 
-Download `lt48uxp_0.1.0-test.20261124.1_amd64.deb`, then:
+Download `lt48uxp_0.1.0-test.20261130.1_amd64.deb`, then:
 
 ```bash
-sudo apt install ./lt48uxp_0.1.0-test.20261124.1_amd64.deb
+sudo apt install ./lt48uxp_0.1.0-test.20261130.1_amd64.deb
 ```
 
 Launch **LabTool-48UXP** from the application menu, or run `labtool48-gtk`.
@@ -31,7 +31,7 @@ Dependencies are declared by the `.deb` and resolved by apt.
 
 ## Extract-and-run alternative
 
-Extract `lt48uxp-0.1.0-test.20261124.1-ubuntu26.04-amd64.tar.gz`, enter its
+Extract `lt48uxp-0.1.0-test.20261130.1-ubuntu26.04-amd64.tar.gz`, enter its
 `lt48uxp` directory, install runtime dependencies and run:
 
 ```bash

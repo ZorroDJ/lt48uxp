@@ -1,5 +1,5 @@
 {
-  "upstream_commit": "71bd7796ba95da23ebd3d510f9d3fb463540b37b",
+  "upstream_commit": "14d1030f9a3ef24115ba893ee0195056dddcaaa7",
   "selection": "Production C plus manifest-declared project-authored NewDeviceLib and local include closure. No vendor resources.",
   "files": {
     "NewDeviceLib/README.md": "e1e515b6732484ed9fc3b49d09d9b3f59daa6a0d7ce5a85df14fbbe5a5643d63",
@@ -1239,7 +1239,7 @@
     "c/apps/gtk/lpcflash_editor.inc": "c6fcfb0cb50cc9d9c6fc604a0420f1710955aa9215001f2917742ea5a681f098",
     "c/apps/gtk/lpcflash_execute.inc": "46847e972b149c89dec5dbe7a82154589a55a090fa48b75cf745d3e0d1ff9d3d",
     "c/apps/gtk/lpcflash_prepare.inc": "e398e2109ee5c4257468a1333973fcc7077d1e2982b120a60014d3b62332745b",
-    "c/apps/gtk/main.c": "d144437eb038f06068acf96a9661cb67982e88c77b4fd22b37d7a49166b9657e",
+    "c/apps/gtk/main.c": "cd8b3626963d3d06eec9b86329f430dfdd020a09f93d143041d77694117f8335",
     "c/apps/gtk/msp43076_editor.inc": "00c808491bede521ecf902c8260fbde74a90a23c420e6010a221c9c97051a8c7",
     "c/apps/gtk/n79w79_21_editor.inc": "4d29de9eb623e98dc35777bca5c52579763625cefa96e2fdef36f9a5d75ebc2a",
     "c/apps/gtk/n79w79_labels.inc": "57d4b5e99a53ca28751cee72db687b6b52c7552d92e23cca4cbbe9d40870b1a2",
@@ -1475,7 +1475,7 @@
     "c/src/serial_flash_profiles.inc": "e3dcaeada9fda04ef62ffcb696b2479e738eb08ef7ceead72c1a3259d52e2b3c",
     "c/src/serial_legacy_i2c.inc": "1767aaab6049397bc5089528e59821a9a67d7c9220af152404eaeed603ee60ec",
     "c/src/serial_legacy_spi.inc": "1ca9da7ee2efd4a5fd6302fe88b058115331a4113c9e45d5c527b617dba2b9c0",
-    "c/src/serial_page.c": "29ba276eced17a1289fa6d183bf2d7abc9c36306f19f54667f111e5f58498d6d",
+    "c/src/serial_page.c": "83704fca8d92ad56b5ed84058fbb43b059913700d6db0332d72679234349d74d",
     "c/src/session.c": "f47504ae9580fcd70799bdcc547d3e3820e4e8110ba0ec21a2fc290f38cbdd45",
     "c/src/sha256.c": "de7a5c49ad1959893e66b70997e661d5479cb5e3d589e6e51ca3574848732dc6",
     "c/src/small_eprom.c": "6b5d5c141450ad14b03db928f03e152e936928b55ea575ebecf0bc5d2ddd4560",
@@ -1487,7 +1487,7 @@
     "c/src/tms370.h": "63a9f00fdeaeda770d943985f96bd4f0684a7ba2c262c6b335bf43820e3d0cea",
     "c/src/tms87.h": "b409ab621793d9ccbd5abf5700bf2d89f443999b5a926b3beffb498490ac420b",
     "c/src/trace.c": "c9ab99484096530d2b5cfea7f1c144aa657b991638fc88df35b6285c9f7ae971",
-    "c/src/usb_libusb.c": "e58ef228bbf4a8d56b3ac55d6e7700721d2897f5d6b4dbb0331c500630458329",
+    "c/src/usb_libusb.c": "1af28edab004611174521bf917887ddcf171597c58ef33b1993d09bc4a477764",
     "c/src/xc17.c": "553db3c0a250fabc5f369f1f87ab1ff0b3118235ad191718c36f0e858480ccee",
     "c/src/xc7000.c": "db98d473311e008b9d12d33475fc7fb4f0c67afa0288f895e9bb046ad10c81e9",
     "c/src/xc95_owner.inc": "372fc6b397cd1deccdaf8940f7805ae849ba08c71b9c5c7f78865e4e5dbcd1fc",
@@ -1506,12 +1506,12 @@
     "c/src/xp_shared_word_shapes.inc": "f159c5ce806834792b7ef2e800cc5a4c0ffc906404082bf5096b16e804cb1381",
     "packaging/70-labtool48.rules": "a64a9efe8041afacec8662e97d27f6f51fb0b733c0e75586ce58cbce0ff60902",
     "packaging/labtool48.desktop": "29f28c47c381e9986a20f4f405fcc87bbcaa766d2020d15ba2beffa4d070fae9",
-    "packaging/test_release.c": "bcf4b2d962a78ec3d215352082078d9dadf126ae6d9cadf4d50d74a047e8ebfe",
+    "packaging/test_release.c": "526f90edc28d233a46097ac35001200411e26f62a044d712bd0bf6875c06cff1",
     "packaging/check-source.py": "4b7b53a61d6b7bedf245fc51b2d26d3ad347b4c11c8b4878d17790859fc6d65c",
-    "packaging/build-packages.py": "07a00d01c5076437d71ff2f61feab2f0fbabb69fa27fee27dd241ccc32dfb777",
+    "packaging/build-packages.py": "34ad230805a91cf172b4d084fbed717e5a7e49538c9fe61e64c0cc610c008f6f",
     "c/src/contact_check.c": "f3e57573abba340b485f61bfb5b124761f6e3ce58f6f58c6bbf702f02893e6b5",
     "c/src/hardware_test.c": "950a2c750e42710aef153071afe3b02cb042b516ffd3f515c8bd2822f724a1f4",
-    "VERSION_HISTORY.md": "3f72dfc837c692fa2b6e98e7c09374ae2a5f896e72b022fb7b684c94b74fb7da",
+    "VERSION_HISTORY.md": "2462051d1ffd575e15425ab95b046c028af288cd86bfee2d0a10c6adcb02be3f",
     "docs/SOCKET_CONTACT_CHECK.md": "8862ab40ebba6d8473aaf236b02561e39483763e270a529a574f9d8c60f341fd",
     "docs/HARDWARE_SELF_TEST.md": "bfe6c92090ad17a1587815b0bf819c0a427a8b8112e36918fb5ea6c17e08889f",
     "docs/NEXT_RELEASE_SOURCE_FIXES.md": "21377c12de5a7a017d4f48d8427c6ab1a4e6d00028522670da505ccf7c991dc6",
@@ -1519,5 +1519,6 @@
     "docs/data/hardware_self_test.json": "f4463f51b569764bbd7bcdd49c3e9f21e1808007872700acaae7367649848c74",
     "docs/data/next_release_source_fixes.json": "623fb576d079524f5c2140f6dcfce56799f7ae8b0a435794afe77c91f5f272cf",
     "docs/SUPPORTED_DEVICES.md": "3b513939c3239a87d3e86ecfb5b03108e1963ff5c302ae598b6851a18a6548c8"
-  }
+  },
+  "release": "0.1.0-test.20261130.1"
 }

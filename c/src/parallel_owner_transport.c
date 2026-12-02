@@ -476,6 +476,26 @@ static lt48_status identify_transport(lt48_parallel_port *port,
     return status;
 }
 
+lt48_status lt48_parallel_check_contacts(lt48_parallel_port *port,unsigned kind,
+    const lt48_contact_check_profile *profile,unsigned timeout_ms,
+    lt48_contact_check_result *out) {
+    if(!port||!profile||!out||!timeout_ms||timeout_ms>60000u ||
+       (kind!=LT48_PARALLEL_KIND_CLASSIC_NIBBLE &&
+        kind!=LT48_PARALLEL_KIND_UXP_BYTE))return LT48_INVALID_ARGUMENT;
+    memset(out,0,sizeof(*out));out->operation_status=LT48_SAFETY_REJECTED;
+    out->cleanup_status=LT48_SAFETY_REJECTED;
+    lt48_parallel_owner_transport *bridge=NULL;
+    lt48_status status=identify_kind(port,kind,timeout_ms);
+    if(status==LT48_OK)status=lt48_parallel_owner_transport_open_mode(
+        port,kind==LT48_PARALLEL_KIND_UXP_BYTE,timeout_ms,&bridge);
+    if(status==LT48_OK)status=lt48_contact_check_execute(
+        profile,lt48_parallel_owner_transport_api(),bridge,out);
+    else out->operation_status=status;
+    /* Closing this adapter never releases or reopens the caller's ppdev. */
+    lt48_parallel_owner_transport_close(bridge);
+    return status;
+}
+
 static lt48_status send_reset_kind(lt48_parallel_port *port,unsigned kind,
     unsigned timeout_ms) {
     static const uint8_t reset[]={0x49u,0xaau,0x55u};

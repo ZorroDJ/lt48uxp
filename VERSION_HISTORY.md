@@ -5,6 +5,28 @@ Vendor databases, Windows executables, USB firmware and vendor FPGA/app-let
 payloads remain bring-your-own. Device counts include aliases/package variants;
 audit qualification does not mean every device was physically tested.
 
+## Free48 0.8.7 — 2026-12-02 (open beta)
+
+- Sync lt48uxp 20261202.1 Auto-ID changes: verified idle FPGA on the owned
+  connection, watchdog renewal, shifted-insertion rejection and reset/A0 setup
+  between attempts. Preserve Free48 USB/nibble/byte routing and reconnect logic.
+- Add explicit 40-pin JEDEC/ROM selection and the corrected 42-pin word profile.
+  Reject invalid manufacturer IDs and incompatible catalogue pin counts while
+  retaining the measured raw IDs in feedback.
+- Restore selected-profile contact checks in dedicated USB EPROM Read and add
+  them to Free48's dedicated parallel Read, retaining the same ppdev claim.
+  Failed or unavailable checks stop Read; the existing fixture bypass is
+  captured with the request and reported explicitly.
+- Reported upstream hardware results do not qualify every Free48 device or
+  parallel path; broader hardware testing remains ongoing.
+- Keep source-supported parallel actions available before connection and connect
+  when requested, without requiring Auto-ID to unlock manual-device Read.
+- Replace the text toolbar with square Pixel icon buttons and embedded light/
+  dark variants following the GTK theme. Put the bistable Pin Check immediately
+  before Read; pressed means checks enabled. Save its state in preferences and
+  restore it at startup, synced with Options and locked during operations.
+- Clarify that a socket-probe span alone is not chip identity.
+
 ## Free48 0.8.6 — 2026-11-30 (open beta)
 
 - Imported from lt48uxp commit ae8fbd2: renew the FX2 watchdog between complete

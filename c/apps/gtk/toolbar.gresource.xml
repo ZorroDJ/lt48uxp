@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<gresources>
+  <gresource prefix="/org/free48/toolbar">
+    <file>icons/light/01_Save.svg</file>
+    <file>icons/light/02_Load.svg</file>
+    <file>icons/light/03_Select.svg</file>
+    <file>icons/light/04_AutoID.svg</file>
+    <file>icons/light/05_Edit.svg</file>
+    <file>icons/light/06_Vector.svg</file>
+    <file>icons/light/08_Read.svg</file>
+    <file>icons/light/09_Blank.svg</file>
+    <file>icons/light/10_Prog.svg</file>
+    <file>icons/light/11_Verify.svg</file>
+    <file>icons/light/12_Erase.svg</file>
+    <file>icons/light/13_Comp.svg</file>
+    <file>icons/light/14_Prot.svg</file>
+    <file>icons/light/15_Config.svg</file>
+    <file>icons/light/16_Option.svg</file>
+    <file>icons/light/17_Pin_Check.svg</file>
+    <file>icons/dark/01_Save.svg</file>
+    <file>icons/dark/02_Load.svg</file>
+    <file>icons/dark/03_Select.svg</file>
+    <file>icons/dark/04_AutoID.svg</file>
+    <file>icons/dark/05_Edit.svg</file>
+    <file>icons/dark/06_Vector.svg</file>
+    <file>icons/dark/08_Read.svg</file>
+    <file>icons/dark/09_Blank.svg</file>
+    <file>icons/dark/10_Prog.svg</file>
+    <file>icons/dark/11_Verify.svg</file>
+    <file>icons/dark/12_Erase.svg</file>
+    <file>icons/dark/13_Comp.svg</file>
+    <file>icons/dark/14_Prot.svg</file>
+    <file>icons/dark/15_Config.svg</file>
+    <file>icons/dark/16_Option.svg</file>
+    <file>icons/dark/17_Pin_Check.svg</file>
+  </gresource>
+</gresources>

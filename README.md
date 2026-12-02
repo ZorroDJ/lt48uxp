@@ -2,7 +2,7 @@
   <img src="custom/Free48.png" alt="Free48" width="240">
 </p>
 
-# Free48 0.8.6
+# Free48 0.8.7
 
 Free48 is a Linux programmer application for **LabTool-48 and LabTool-48UXP**,
 maintained by **ZorroDJ, Northern Italy**. It started as a collection of patches
@@ -14,17 +14,33 @@ parallel-port support alongside USB.
 · [Build from source](#build-from-source)
 · [Upstream LT48UXP](https://github.com/ashurbanipal-labs/lt48uxp)
 
-Version **0.8.6** imports lt48uxp's serial/page watchdog renewal and LED
-status/watchdog fixes, with matching GUI status text. Further patches increment
-the third component (0.8.7, 0.8.8, ...) until 1.0.
+Version **0.8.7** syncs lt48uxp's 20261202.1 Auto-ID fixes and adds the shared
+contact precheck to Free48's dedicated parallel EPROM Read, plus an original-style
+Pixel toolbar with a persistent Pin Check toggle. Subsequent patches
+increment the third component (0.8.8, 0.8.9, ...) until 1.0.
+
+Auto-ID now loads a verified baseline FPGA, supports explicit 40-pin JEDEC/ROM
+layouts and the corrected 42-pin word profile, and constrains matches by package
+pin count. USB, classic nibble and UXP byte routing are retained. Dedicated
+EPROM Read checks contacts on the same owned connection; an unavailable or
+failed check stops Read unless the Pin Check bypass is explicitly set.
+The square Pixel toolbar includes **Pin Check** immediately before **Read**.
+Pressed means contacts are checked; released means the shared check is bypassed.
+Its state is saved in preferences and restored at startup (enabled by default).
+Icons follow the GTK light/dark theme and are embedded in the application.
+Source-supported parallel operations connect on demand;
+manual device selection does not require Auto-ID first.
+
+Version 0.8.6 imports lt48uxp's serial/page watchdog renewal and LED
+status/watchdog fixes, with matching GUI status text.
 
 Version 0.8.5 keeps repeated form hints out of the operation log, makes the
 large Selected device text selectable and copyable, and confirms programmer
 selection on double-click or Enter.
 
 Version 0.8.4 fixes parallel EPROM Auto-ID routing and reports SPI/page transfer
-progress in bytes. These paths have offline regression coverage; physical
-parallel Auto-ID and SPI/page progress checks still need tester feedback.
+progress in bytes. These paths have offline regression coverage; further
+parallel Auto-ID and SPI/page progress hardware coverage is welcome.
 
 This is an **open hardware-testing beta**. In particular, owners of classic
 LabTool-48 2.x programmers are invited to try devices supported by Free48's
@@ -68,11 +84,11 @@ coverage and per-entry qualification attributes.
 
 ## Install the `.deb`
 
-Download `free48_0.8.6_amd64.deb` from the
+Download `free48_0.8.7_amd64.deb` from the
 [Free48 release page](https://github.com/ZorroDJ/lt48uxp/releases), then run:
 
 ```bash
-sudo apt install ./free48_0.8.6_amd64.deb
+sudo apt install ./free48_0.8.7_amd64.deb
 ```
 
 Launch **Free48** from the application menu, or run `labtool48-gtk`.
@@ -109,10 +125,10 @@ parallel port; ordinary USB-to-printer adapters are not equivalent.
 ### Portable archive
 
 An extract-and-run archive is also generated, named
-`free48-0.8.6-ubuntu26.10-amd64.tar.gz` for the Ubuntu 26.10 build:
+`free48-0.8.7-ubuntu26.10-amd64.tar.gz` for the Ubuntu 26.10 build:
 
 ```bash
-tar -xzf free48-0.8.6-ubuntu26.10-amd64.tar.gz
+tar -xzf free48-0.8.7-ubuntu26.10-amd64.tar.gz
 cd free48
 ./start-free48
 ./free48-cli version --json

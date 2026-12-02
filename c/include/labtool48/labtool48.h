@@ -1462,6 +1462,12 @@ typedef struct lt48_auto_id_eprom_plan_info {
     unsigned char provider_sha256[LT48_SHA256_SIZE];
 } lt48_auto_id_eprom_plan_info;
 
+typedef enum lt48_auto_id_eprom_layout {
+    LT48_AUTO_ID_LAYOUT_AUTO = 0,
+    LT48_AUTO_ID_LAYOUT_JEDEC40 = 1,
+    LT48_AUTO_ID_LAYOUT_ROM40 = 2
+} lt48_auto_id_eprom_layout;
+
 typedef struct lt48_auto_id_eprom_preparation {
     lt48_auto_id_eprom_plan_info plan;
     uint8_t bus_number;
@@ -3067,9 +3073,26 @@ LT48_API lt48_status lt48_auto_id_eprom_prepare(
 );
 /*
  * Execute the recovered provider over an already owned and initialized
- * transport. This API does not open USB. It always attempts controller
+ * transport, with the expected baseline FPGA already loaded by the caller.
+ * USB initialization alone does not establish that FPGA precondition.
+ * This API does not open USB. It always attempts controller
  * finalizer 49 aa 55, including probe, signature and transport-failure exits.
  */
+/* Bind the required idle and authored pinout without changing the preparation
+ * structure layout. AUTO refuses ambiguous 40-pin signature acquisition. */
+LT48_API lt48_status lt48_auto_id_eprom_prepare_layout(
+    uint8_t bus, uint8_t address, int signature, int has_pin_hint,
+    uint16_t pin_hint, lt48_auto_id_eprom_layout layout,
+    lt48_auto_id_eprom_preparation *out);
+LT48_API lt48_status lt48_auto_id_eprom_preparation_layout(
+    const lt48_auto_id_eprom_preparation *, lt48_auto_id_eprom_layout *out);
+/* Native owner requires the verified BYO idle image; the legacy native entry
+ * without resources refuses execution before hardware I/O. */
+LT48_API lt48_status lt48_programmer_execute_auto_id_eprom_with_resources(
+    lt48_programmer *, const lt48_auto_id_eprom_preparation *,
+    const unsigned char *idle, size_t idle_size, unsigned timeout_ms,
+    lt48_auto_id_eprom_execution_result *out);
+
 LT48_API lt48_status lt48_auto_id_eprom_execute(
     const lt48_protocol_transport *transport,
     void *transport_context,
@@ -3129,6 +3152,11 @@ LT48_API lt48_status lt48_contact_check_execute(const lt48_contact_check_profile
     const lt48_protocol_transport *, void *, lt48_contact_check_result *);
 LT48_API lt48_status lt48_programmer_check_contacts(lt48_programmer *,
     const lt48_contact_check_profile *, unsigned, lt48_contact_check_result *);
+/* Check contacts using the caller's already claimed parallel port. The port
+ * remains owned for the subsequent device operation, on either transport. */
+LT48_API lt48_status lt48_parallel_check_contacts(
+    lt48_parallel_port *, unsigned kind, const lt48_contact_check_profile *,
+    unsigned timeout_ms, lt48_contact_check_result *);
 
 LT48_API const char *lt48_installation_path(
     const lt48_installation *installation

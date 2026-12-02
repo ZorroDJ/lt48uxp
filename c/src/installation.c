@@ -3840,10 +3840,11 @@ static int auto_id_candidate_compare(const void *left_value,
     return left->device_index < right->device_index ? -1 : 1;
 }
 
-lt48_status lt48_installation_rank_auto_id(
+static lt48_status installation_rank_auto_id(
     const lt48_installation *installation,
     const lt48_auto_id_observation *observation,
-    lt48_auto_id_candidate *items, size_t capacity, size_t *out_count
+    lt48_auto_id_candidate *items, size_t capacity, size_t *out_count,
+    int eprom_probe
 ) {
     lt48_auto_id_candidate *candidates;
     size_t candidate_count = 0u;
@@ -3875,6 +3876,10 @@ lt48_status lt48_installation_rank_auto_id(
             entry.manufacturer_id != observation->manufacturer_id) continue;
         if (observation->has_device_id &&
             entry.device_id != observation->device_id) continue;
+        if (eprom_probe && (entry.unknown3 != 0u ||
+            !observation->has_pin_count_hint ||
+            lt48_installation_resolve_device(installation, index, &spec) != LT48_OK ||
+            spec.pin_count != observation->pin_count_hint)) continue;
         candidate = &candidates[candidate_count++];
         candidate->device_index = index;
         candidate->catalogue = entry;
@@ -3915,6 +3920,15 @@ lt48_status lt48_installation_rank_auto_id(
     return LT48_OK;
 }
 
+lt48_status lt48_installation_rank_auto_id(
+    const lt48_installation *installation,
+    const lt48_auto_id_observation *observation,
+    lt48_auto_id_candidate *items, size_t capacity, size_t *out_count
+) {
+    return installation_rank_auto_id(
+        installation, observation, items, capacity, out_count, 0);
+}
+
 lt48_status lt48_installation_rank_auto_id_eprom_execution(
     const lt48_installation *installation,
     const lt48_auto_id_eprom_execution_result *execution,
@@ -3931,8 +3945,8 @@ lt48_status lt48_installation_rank_auto_id_eprom_execution(
         *out_count = 0u;
         return status;
     }
-    return lt48_installation_rank_auto_id(
-        installation, &observation, items, capacity, out_count);
+    return installation_rank_auto_id(
+        installation, &observation, items, capacity, out_count, 1);
 }
 
 /* A library record derives from an exact imported resource tuple. Runtime

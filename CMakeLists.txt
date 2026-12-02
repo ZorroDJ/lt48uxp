@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(labtool48uxp VERSION 0.8.6 LANGUAGES C)
+project(labtool48uxp VERSION 0.8.7 LANGUAGES C)
 option(ORIGINAL_IDENTITY_APPLET "Use the verified original U62 serial applet" OFF)
 include(GNUInstallDirs)
 find_package(PkgConfig REQUIRED)
@@ -42,7 +42,24 @@ target_link_libraries(labtool48_core PRIVATE PkgConfig::LIBUSB Threads::Threads)
 target_compile_definitions(labtool48_core PRIVATE LABTOOL48_BUILDING_LIBRARY LT48_NEW_DEVICE_LIB_INSTALL="${CMAKE_INSTALL_FULL_DATADIR}/labtool48/NewDeviceLib")
 add_executable(labtool48 c/apps/cli/main.c)
 target_link_libraries(labtool48 PRIVATE LabTool48::core)
-add_executable(labtool48-gtk c/apps/gtk/main.c c/apps/gtk/property_sheet.c)
+find_program(GLIB_COMPILE_RESOURCES glib-compile-resources REQUIRED)
+file(GLOB_RECURSE LT48_TOOLBAR_ICONS CONFIGURE_DEPENDS
+     "${CMAKE_CURRENT_SOURCE_DIR}/c/apps/gtk/icons/*.svg")
+set(LT48_TOOLBAR_RESOURCE_C "${CMAKE_CURRENT_BINARY_DIR}/free48-toolbar-resources.c")
+add_custom_command(OUTPUT "${LT48_TOOLBAR_RESOURCE_C}"
+  COMMAND "${GLIB_COMPILE_RESOURCES}"
+          "${CMAKE_CURRENT_SOURCE_DIR}/c/apps/gtk/toolbar.gresource.xml"
+          --sourcedir=${CMAKE_CURRENT_SOURCE_DIR}/c/apps/gtk
+          --target=${LT48_TOOLBAR_RESOURCE_C} --generate-source --c-name=free48_toolbar
+  DEPENDS c/apps/gtk/toolbar.gresource.xml ${LT48_TOOLBAR_ICONS}
+  VERBATIM)
+if(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
+  # GLib emits embedded resource bytes as a long C string literal.
+  set_source_files_properties("${LT48_TOOLBAR_RESOURCE_C}" PROPERTIES
+      COMPILE_OPTIONS "-Wno-overlength-strings")
+endif()
+add_executable(labtool48-gtk c/apps/gtk/main.c c/apps/gtk/property_sheet.c
+               c/apps/gtk/toolbar_icons.c "${LT48_TOOLBAR_RESOURCE_C}")
 target_link_libraries(labtool48-gtk PRIVATE LabTool48::core PkgConfig::GTK4 ${CMAKE_DL_LIBS})
 # The search index depends on operation-support code, not the entire shared
 # library: reader identity, report and USB changes cannot alter these flags.

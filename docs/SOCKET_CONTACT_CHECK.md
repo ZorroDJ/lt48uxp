@@ -1,12 +1,9 @@
 # Socket contact checking
 
-**Release update:** Included in `0.1.0-test.20261124.1`. The dated
-implementation and qualification record below describes preparation before
-publication. Its references to the previous release are historical.
-
-2026-11-23. Implemented in the local C/GTK application. The existing GitHub
-release has not been replaced by this work. Restart the desktop application
-for the rebuilt executable and library.
+**Free48 0.8.7:** dedicated USB and parallel EPROM Read use the selected contact
+profile on the same owned connection. Pin Check is a persistent toolbar setting.
+The qualification record below includes historical upstream work; it does not
+mean every device or electrical contact pattern has been physically qualified.
 
 ## Operator behavior
 
@@ -38,18 +35,20 @@ primary transport session failed. The subsequent device owner performs its own
 normal resource setup. This path does not read/write unit security identity,
 licensing EEPROMs or nonvolatile programmer firmware.
 
-## Fixture override
+## Pin Check and explicit bypass
 
-Open **Options → Socket contact check…**. Select
-**Bypass socket contact check — intentional fixture override**, then **Apply**.
-The dialog warns about bad-contact programming. Cancel/window close leaves the
-previous setting unchanged. Changing the setting invalidates prepared operations.
-It cannot be changed while an operation is running.
+The bistable **Pin Check** icon is immediately before **Read** in the toolbar.
+Pressed means the shared check is enabled; released means it is bypassed.
+The tooltip reports ON/OFF. The equivalent setting is under
+**Options → Socket contact check / bypass…**, followed by **Apply**.
+Cancel/window close leaves the previous setting unchanged. Changing the setting
+invalidates prepared operations. It cannot change during an operation.
 
 The override is captured with the prepared request. Preparation and operation
-results explicitly say **SOCKET CONTACT CHECK BYPASSED**. It applies only to the
-current application session; a new application starts with checking enabled.
-Project/session loading does not silently restore a disabled check.
+results explicitly say **SOCKET CONTACT CHECK BYPASSED**. The setting is saved
+immediately in the existing application preferences and restored at startup.
+It defaults to enabled when no preference exists. Re-enable Pin Check to restore
+the shared precheck after an intentional bypass.
 
 This bypass skips the new shared socket gate. Device-specific checks already
 inside an engine, resource admission, voltage limits, ID decisions, verification
@@ -79,7 +78,7 @@ it. Do not overwrite an existing cache or copy unrelated applets into it.
 The Dataman13.10 corpus contains six alternate pin-map resources, all in
 `GA_____.rez`; that is a resource count, not a six-device support count.
 
-## Evidence and verification
+## Historical upstream evidence and verification
 
 The unchanged mask/capture implementation is reused from prior original-host
 instruction comparisons:

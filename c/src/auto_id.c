@@ -3,6 +3,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <time.h>
+#include "../../NewDeviceLib/sources/eprom-auto-id/word_pinouts.h"
 
 static const lt48_auto_id_eprom_recipe recipes[] = {
     {24u,500u,1200u,0x23u,0x17u,0x17u,0x21u,0x13u,0x00u,8u,
@@ -231,6 +232,59 @@ lt48_status lt48_auto_id_eprom_prepare(
     return LT48_OK;
 }
 
+lt48_status lt48_auto_id_eprom_prepare_layout(
+    uint8_t bus, uint8_t address, int signature, int has_hint, uint16_t hint,
+    lt48_auto_id_eprom_layout layout, lt48_auto_id_eprom_preparation *out
+) {
+    if (!out || layout < LT48_AUTO_ID_LAYOUT_AUTO || layout > LT48_AUTO_ID_LAYOUT_ROM40)
+        return LT48_INVALID_ARGUMENT;
+    lt48_status st=lt48_auto_id_eprom_prepare(bus,address,signature,has_hint,hint,out);
+    if(st!=LT48_OK)return st;
+    /* Stable serialization binds profiles and idle without structure padding. */
+    static const char tag[]="LT48-ID-REQUIRED-IDLE-v2:1605d610bc48dc5a3878d0633eaaf3473bc01cedbfcf1cff0409d33ad08f0bab";
+    unsigned char provider[sizeof(tag)+32+3*32]={0};
+    memcpy(provider,tag,sizeof(tag));memcpy(provider+sizeof(tag),out->plan.provider_sha256,32);
+    const lt48_auto_id_eprom_recipe *profiles[]={&lt48_id_jedec40,&lt48_id_rom40,&lt48_id_word42};
+    for(unsigned i=0;i<3;i++) {
+        const lt48_auto_id_eprom_recipe *r=profiles[i];unsigned char *b=provider+sizeof(tag)+32+i*32;
+        b[0]=(unsigned char)r->package_pin_count;b[1]=(unsigned char)(r->package_pin_count>>8);
+        b[2]=r->rail_pin;b[3]=r->power_pin_a;b[4]=r->power_pin_b;b[5]=r->read_enable_pin;
+        b[6]=r->id_select_pin;b[7]=r->fixed_pin;b[8]=r->data_pin_count;
+        memcpy(b+9,r->data_capture_codes,16);b[25]=r->address_pattern_pin_count;
+        memcpy(b+26,r->address_pattern_pins,2);b[28]=(unsigned char)r->operating_vcc_centivolts;
+        b[29]=(unsigned char)(r->operating_vcc_centivolts>>8);
+        b[30]=(unsigned char)r->signature_vpp_centivolts;b[31]=(unsigned char)(r->signature_vpp_centivolts>>8);
+    }
+    lt48_sha256(provider,sizeof(provider),out->plan.provider_sha256);
+    unsigned char binding[65];memcpy(binding,out->confirmation_sha256,32);
+    memcpy(binding+32,out->plan.provider_sha256,32);binding[64]=(unsigned char)layout;
+    lt48_sha256(binding,sizeof(binding),out->confirmation_sha256);
+    return LT48_OK;
+}
+
+lt48_status lt48_auto_id_eprom_preparation_layout(
+    const lt48_auto_id_eprom_preparation *p,lt48_auto_id_eprom_layout *out) {
+    if(!p||!out)return LT48_INVALID_ARGUMENT;
+    for(unsigned layout=0;layout<=LT48_AUTO_ID_LAYOUT_ROM40;layout++) {
+        lt48_auto_id_eprom_preparation expected;
+        lt48_status st=lt48_auto_id_eprom_prepare_layout(p->bus_number,p->device_address,
+            p->acquire_signature,p->plan.has_explicit_pin_hint,p->plan.explicit_pin_hint,
+            (lt48_auto_id_eprom_layout)layout,&expected);
+        if(st!=LT48_OK)return st;
+        if(!memcmp(&expected.plan,&p->plan,sizeof(p->plan)) &&
+           !memcmp(expected.confirmation_sha256,p->confirmation_sha256,32)) {
+            *out=(lt48_auto_id_eprom_layout)layout;return LT48_OK;
+        }
+    }
+    return LT48_SAFETY_REJECTED;
+}
+
+int lt48_auto_id_idle_valid_internal(const unsigned char *idle,size_t size) {
+    static const unsigned char wanted[32]={0x16,0x05,0xd6,0x10,0xbc,0x48,0xdc,0x5a,0x38,0x78,0xd0,0x63,0x3e,0xaa,0xf3,0x47,0x3b,0xc0,0x1c,0xed,0xbf,0xcf,0x1c,0xff,0x04,0x09,0xd3,0x3a,0xd0,0x8f,0x0b,0xab};
+    unsigned char actual[32];if(!idle||size!=2778)return 0;
+    lt48_sha256(idle,size,actual);return !memcmp(actual,wanted,32);
+}
+
 lt48_status lt48_auto_id_eprom_execution_observation(
     const lt48_auto_id_eprom_execution_result *execution,
     lt48_auto_id_observation *out_observation
@@ -251,11 +305,17 @@ lt48_status lt48_auto_id_eprom_execution_observation(
             execution->socket.package_pin_count, &recipe) != LT48_OK)
         return LT48_NOT_FOUND;
     out_observation->has_pin_count_hint = 1;
+    if (execution->socket.first_half_position != 1u)
+        return LT48_SAFETY_REJECTED;
     out_observation->pin_count_hint = execution->socket.package_pin_count;
     if (execution->has_signature) {
         if (!execution->signature_requested ||
             !execution->signature_attempted)
             return LT48_PROTOCOL_ERROR;
+        if (execution->manufacturer_id == 0u ||
+            execution->manufacturer_id == 0xffu ||
+            execution->manufacturer_id == 0xffffu)
+            return LT48_NOT_FOUND;
         out_observation->has_manufacturer_id = 1;
         out_observation->manufacturer_id = execution->manufacturer_id;
         out_observation->has_device_id = 1;
@@ -283,7 +343,14 @@ static lt48_status auto_id_exchange(
     unsigned char response[AUTO_ID_PACKET_SIZE]
 ) {
     size_t transferred = 0u;
+    /* Refresh outside each complete exchange, including the finalizer. */
+    unsigned char watchdog[AUTO_ID_PACKET_SIZE] = {0x21u,0x10u,10u,0xe8u,3u};
     lt48_status status = session->transport->write(
+        session->transport_context, 0x02u, watchdog, sizeof(watchdog), &transferred);
+    if (status != LT48_OK) return status;
+    if (transferred != sizeof(watchdog)) return LT48_PROTOCOL_ERROR;
+    transferred = 0u;
+    status = session->transport->write(
         session->transport_context, 0x02u, request, AUTO_ID_PACKET_SIZE,
         &transferred
     );
@@ -496,7 +563,7 @@ static lt48_status auto_id_probe(
 
 static lt48_status auto_id_acquire_signature(
     auto_id_session *session, const lt48_auto_id_eprom_recipe *recipe,
-    lt48_auto_id_eprom_execution_result *result
+    lt48_auto_id_eprom_execution_result *result, int word_profile
 ) {
     unsigned attempts = 1u << recipe->address_pattern_pin_count;
     unsigned pattern;
@@ -504,6 +571,27 @@ static lt48_status auto_id_acquire_signature(
         size_t bit;
         lt48_status status;
         ++result->address_patterns_attempted;
+        if(word_profile) {
+            /* Establish zero address/control levels while unpowered; release
+             * rails and data pads before external sources are enabled. */
+            for(unsigned pin=0;pin<48;pin++) {
+                status=auto_id_q2(session,(uint8_t)(4u*pin));
+                if(status!=LT48_OK)return status;
+            }
+            const uint8_t rails[]={recipe->rail_pin,recipe->power_pin_a,
+                recipe->power_pin_b,recipe->read_enable_pin,recipe->fixed_pin};
+            for(size_t pin=0;pin<sizeof(rails);pin++) {
+                status=auto_id_q2(session,(uint8_t)(4u*rails[pin]+2u));
+                if(status!=LT48_OK)return status;
+            }
+            for(size_t pin=0;pin<recipe->data_pin_count;pin++) {
+                status=auto_id_q2(session,(uint8_t)(recipe->data_capture_codes[pin]|2u));
+                if(status!=LT48_OK)return status;
+            }
+            status=auto_id_set_rail_pin(session,1u,recipe->fixed_pin,1u);
+            if(status==LT48_OK)status=auto_id_set_rail_pin(session,2u,recipe->fixed_pin,1u);
+            if(status!=LT48_OK)return status;
+        }
         status = auto_id_set_power_pin(session, recipe->power_pin_a, 1u);
         if (status != LT48_OK) return status;
         status = auto_id_set_power_pin(session, recipe->power_pin_b, 1u);
@@ -529,7 +617,9 @@ static lt48_status auto_id_acquire_signature(
             );
             if (status != LT48_OK) return status;
         }
-        status = auto_id_q2(
+        status = auto_id_q2(session, (uint8_t)(recipe->id_select_pin * 4u));
+        if (status != LT48_OK) return status;
+        status = word_profile ? LT48_OK : auto_id_q2(
             session, (uint8_t)(recipe->fixed_pin * 4u + 1u));
         if (status != LT48_OK) return status;
         status = auto_id_delay_us(session, 1000u);
@@ -548,7 +638,14 @@ static lt48_status auto_id_acquire_signature(
         status = auto_id_read_pin_bits(session, recipe, &result->device_id);
         if (status != LT48_OK) return status;
         if (result->manufacturer_id != 0u &&
-            result->manufacturer_id != 0xffu) break;
+            result->manufacturer_id != 0xffu &&
+            result->manufacturer_id != 0xffffu) break;
+        if (pattern + 1u < attempts) {
+            static const unsigned char reset[] = {0x49u,0xaau,0x55u};
+            status = auto_id_write_block(session, reset, sizeof(reset));
+            if (status == LT48_OK) status = auto_id_flush(session);
+            if (status != LT48_OK) return status;
+        }
     }
     result->has_signature = 1;
     return LT48_OK;
@@ -568,14 +665,15 @@ static lt48_status auto_id_finalize(auto_id_session *session) {
     return auto_id_flush(session);
 }
 
-lt48_status lt48_auto_id_eprom_execute(
+static lt48_status auto_id_execute(
     const lt48_protocol_transport *transport,
     void *transport_context,
     int acquire_signature,
     int has_explicit_pin_hint,
     uint16_t explicit_pin_hint,
     uint32_t authorization,
-    lt48_auto_id_eprom_execution_result *out_result
+    lt48_auto_id_eprom_execution_result *out_result,
+    const unsigned char *idle, size_t idle_size, lt48_auto_id_eprom_layout layout
 ) {
     auto_id_session session;
     struct timespec operation_started;
@@ -603,7 +701,7 @@ lt48_status lt48_auto_id_eprom_execute(
     out_result->signature_requested = acquire_signature;
     if (acquire_signature && has_explicit_pin_hint) {
         session.planned_command_transfer_count =
-            3u + 4u * (1u << out_result->recipe.address_pattern_pin_count);
+            2u + 5u * (1u << out_result->recipe.address_pattern_pin_count);
     } else if (!acquire_signature) {
         session.planned_command_transfer_count = 3u;
     }
@@ -611,21 +709,44 @@ lt48_status lt48_auto_id_eprom_execute(
         transport->progress(
             transport_context, session.progress_stage, 0u,
             session.planned_command_transfer_count, 0u, 0u, 0u);
+    if(idle)session.planned_command_transfer_count=0;
     operation_started = auto_id_now();
-    status = auto_id_probe(&session, &out_result->socket);
+    status=LT48_OK;
+    if(idle) {
+        static const unsigned char reset[]={0x49,0xaa,0x55},load[]={0x38,0xaa,0x55};
+        status=auto_id_write_block(&session,reset,sizeof(reset));
+        if(status==LT48_OK)status=auto_id_flush(&session);
+        if(status==LT48_OK)status=auto_id_write_block(&session,load,sizeof(load));
+        if(status==LT48_OK)status=auto_id_write_block(&session,idle,idle_size);
+        if(status==LT48_OK)status=auto_id_flush(&session);
+    }
+    size_t setup_transfers=session.command_transfer_count;
+    if(!acquire_signature)session.planned_command_transfer_count=setup_transfers+3u;
+    if(status==LT48_OK)status = auto_id_probe(&session, &out_result->socket);
+    if (status == LT48_OK && out_result->socket.first_half_position != 1u)
+        status = LT48_SAFETY_REJECTED;
     if (status == LT48_OK && has_explicit_pin_hint &&
         out_result->socket.package_pin_count != explicit_pin_hint)
         status = LT48_SAFETY_REJECTED;
     if (status == LT48_OK && acquire_signature) {
         status = lt48_auto_id_eprom_recipe_find(
             out_result->socket.package_pin_count, &out_result->recipe);
+        int word_profile=0;
+        if(status==LT48_OK && idle) {
+            if(out_result->socket.package_pin_count==40) {
+                if(layout==LT48_AUTO_ID_LAYOUT_AUTO)status=LT48_UNSUPPORTED;
+                else {out_result->recipe=layout==LT48_AUTO_ID_LAYOUT_ROM40?lt48_id_rom40:lt48_id_jedec40;word_profile=1;}
+            } else if(out_result->socket.package_pin_count==42) {
+                out_result->recipe=lt48_id_word42;word_profile=1;
+            }
+        }
         if (status == LT48_OK) {
-            session.planned_command_transfer_count =
-                3u + 4u *
+            session.planned_command_transfer_count = setup_transfers +
+                2u + 5u *
                 (1u << out_result->recipe.address_pattern_pin_count);
             out_result->signature_attempted = 1;
             status = auto_id_acquire_signature(
-                &session, &out_result->recipe, out_result);
+                &session, &out_result->recipe, out_result, word_profile);
         }
     }
     operation_finished = auto_id_now();
@@ -646,4 +767,23 @@ lt48_status lt48_auto_id_eprom_execute(
         session.rails_requested && finalizer_status != LT48_OK;
     if (finalizer_status != LT48_OK) return LT48_CLEANUP_FAILED;
     return status;
+}
+
+/* Low-level callers retain responsibility for the baseline FPGA. */
+lt48_status lt48_auto_id_eprom_execute(const lt48_protocol_transport *api,void *ctx,
+    int signature,int has_hint,uint16_t hint,uint32_t auth,
+    lt48_auto_id_eprom_execution_result *out) {
+    return auto_id_execute(api,ctx,signature,has_hint,hint,auth,out,NULL,0,LT48_AUTO_ID_LAYOUT_JEDEC40);
+}
+lt48_status lt48_auto_id_eprom_execute_resources_internal(
+    const lt48_protocol_transport *api,void *ctx,const lt48_auto_id_eprom_preparation *p,
+    const unsigned char *idle,size_t size,lt48_auto_id_eprom_execution_result *out) {
+    if(!p||!out)return LT48_INVALID_ARGUMENT;
+    memset(out,0,sizeof(*out));out->operation_status=LT48_SAFETY_REJECTED;
+    if(!lt48_auto_id_idle_valid_internal(idle,size))return LT48_SAFETY_REJECTED;
+    lt48_auto_id_eprom_layout layout;
+    lt48_status st=lt48_auto_id_eprom_preparation_layout(p,&layout);
+    if(st!=LT48_OK)return st;
+    return auto_id_execute(api,ctx,p->acquire_signature,p->plan.has_explicit_pin_hint,
+        p->plan.explicit_pin_hint,LT48_AUTO_ID_EPROM_HARDWARE_AUTHORIZATION,out,idle,size,layout);
 }

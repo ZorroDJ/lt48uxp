@@ -34,6 +34,21 @@ int main(void) {
   assert(lt48_programmer_set_indicators(&programmer,mask,2000)==LT48_OK);
   assert(endpoint.renewed&&endpoint.calls==3&&!programmer.execution_active);
  }
+ /* Auto-ID requires a modern digest-bound plan and verified BYO idle. */
+ for(unsigned layout=0;layout<=LT48_AUTO_ID_LAYOUT_ROM40;layout++) {
+  lt48_auto_id_eprom_preparation prep;lt48_auto_id_eprom_layout decoded;
+  assert(lt48_auto_id_eprom_prepare_layout(7,6,1,0,0,(lt48_auto_id_eprom_layout)layout,&prep)==LT48_OK);
+  assert(lt48_auto_id_eprom_preparation_layout(&prep,&decoded)==LT48_OK);
+  assert((unsigned)decoded==layout);
+  prep.confirmation_sha256[0]^=1;
+  assert(lt48_auto_id_eprom_preparation_layout(&prep,&decoded)==LT48_SAFETY_REJECTED);
+ }
+ lt48_auto_id_eprom_preparation prep;
+ lt48_auto_id_eprom_execution_result identity;
+ assert(lt48_auto_id_eprom_prepare_layout(7,6,1,0,0,LT48_AUTO_ID_LAYOUT_AUTO,&prep)==LT48_OK);
+ unsigned before=endpoint.calls;
+ assert(lt48_programmer_execute_auto_id_eprom_with_resources(&programmer,&prep,NULL,0,2000,&identity)==LT48_SAFETY_REJECTED);
+ assert(endpoint.calls==before);
  lt48_protocol_transport api={no_write,no_read,cancelled,NULL,0};
  lt48_hardware_test_result hw;
  assert(lt48_hardware_test_execute(LT48_HARDWARE_TEST_ECHO,NULL,0,&api,NULL,&hw)==LT48_CANCELLED);

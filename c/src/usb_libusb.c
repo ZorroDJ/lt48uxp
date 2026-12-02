@@ -614,6 +614,7 @@ lt48_status lt48_programmer_arm_auto_id_eprom(
 ) {
     lt48_auto_id_eprom_preparation rebuilt;
     lt48_status status;
+    lt48_auto_id_eprom_layout layout;
     if (programmer == NULL || preparation == NULL)
         return LT48_INVALID_ARGUMENT;
     if (authorization != LT48_AUTO_ID_EPROM_HARDWARE_AUTHORIZATION ||
@@ -630,11 +631,13 @@ lt48_status lt48_programmer_arm_auto_id_eprom(
     if (preparation->bus_number != programmer->bus_number ||
         preparation->device_address != programmer->device_address)
         return LT48_SAFETY_REJECTED;
-    status = lt48_auto_id_eprom_prepare(
+    status=lt48_auto_id_eprom_preparation_layout(preparation,&layout);
+    if(status!=LT48_OK)return status;
+    status = lt48_auto_id_eprom_prepare_layout(
         preparation->bus_number, preparation->device_address,
         preparation->acquire_signature,
         preparation->plan.has_explicit_pin_hint,
-        preparation->plan.explicit_pin_hint, &rebuilt
+        preparation->plan.explicit_pin_hint, layout, &rebuilt
     );
     if (status != LT48_OK) return status;
     if (memcmp(&rebuilt.plan, &preparation->plan, sizeof(rebuilt.plan)) != 0 ||
@@ -648,9 +651,15 @@ lt48_status lt48_programmer_arm_auto_id_eprom(
 }
 
 lt48_status lt48_programmer_execute_auto_id_eprom(
+    lt48_programmer *p,const lt48_auto_id_eprom_preparation *prep,
+    unsigned timeout,lt48_auto_id_eprom_execution_result *out) {
+    return lt48_programmer_execute_auto_id_eprom_with_resources(p,prep,NULL,0,timeout,out);
+}
+
+lt48_status lt48_programmer_execute_auto_id_eprom_with_resources(
     lt48_programmer *programmer,
     const lt48_auto_id_eprom_preparation *preparation,
-    unsigned timeout_ms,
+    const unsigned char *idle, size_t idle_size, unsigned timeout_ms,
     lt48_auto_id_eprom_execution_result *out_result
 ) {
     lt48_protocol_transport transport = {
@@ -660,6 +669,7 @@ lt48_status lt48_programmer_execute_auto_id_eprom(
     };
     lt48_auto_id_eprom_preparation rebuilt;
     lt48_status status;
+    lt48_auto_id_eprom_layout layout;
     lt48_status release_status;
     struct timespec release_started;
     struct timespec release_finished;
@@ -667,11 +677,14 @@ lt48_status lt48_programmer_execute_auto_id_eprom(
         timeout_ms == 0u)
         return LT48_INVALID_ARGUMENT;
     if (programmer->execution_active) return LT48_BUSY;
-    status = lt48_auto_id_eprom_prepare(
+    if(!lt48_auto_id_idle_valid_internal(idle,idle_size))return LT48_SAFETY_REJECTED;
+    status=lt48_auto_id_eprom_preparation_layout(preparation,&layout);
+    if(status!=LT48_OK)return status;
+    status = lt48_auto_id_eprom_prepare_layout(
         preparation->bus_number, preparation->device_address,
         preparation->acquire_signature,
         preparation->plan.has_explicit_pin_hint,
-        preparation->plan.explicit_pin_hint, &rebuilt
+        preparation->plan.explicit_pin_hint, layout, &rebuilt
     );
     if (!programmer->interface_claimed ||
         !programmer->auto_id_eprom_armed || status != LT48_OK ||
@@ -689,12 +702,8 @@ lt48_status lt48_programmer_execute_auto_id_eprom(
     lt48_programmer_progress_publish_internal(
                     programmer, LT48_EXECUTION_AUTO_ID_OPERATION, 0u, 0u,
                     0u, 0u, 0u);
-    status = lt48_auto_id_eprom_execute(
-        &transport, programmer, preparation->acquire_signature,
-        preparation->plan.has_explicit_pin_hint,
-        preparation->plan.explicit_pin_hint,
-        LT48_AUTO_ID_EPROM_HARDWARE_AUTHORIZATION, out_result
-    );
+    status = lt48_auto_id_eprom_execute_resources_internal(
+        &transport, programmer, preparation, idle, idle_size, out_result);
     programmer->execution_active = 0;
     programmer->execution_timeout_ms = 0u;
     out_result->interface_release_attempted = 1;

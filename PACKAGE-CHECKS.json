@@ -1,6 +1,6 @@
 {
   "project": "Free48",
-  "version": "0.8.6",
+  "version": "0.8.7",
   "architecture": "amd64",
   "build_distribution": "Ubuntu 26.10",
   "depends": "libc6 (>= 2.38), libglib2.0-0t64 (>= 2.76.0), libgtk-4-1 (>= 4.12.0), libusb-1.0-0 (>= 2:1.0.16)",
@@ -15,7 +15,11 @@
     "104 original-FX2 transfer-cycle comparisons against the packaged library",
     "complete simulated Auto-ID signatures and empty sockets on nibble/byte backends",
     "LED commands renew an expired watchdog for all eight indicator masks",
-    "serial/page read/error/cancel/cleanup and 24-second simulated read with block-boundary watchdog renewal"
+    "serial/page read/error/cancel/cleanup and 24-second simulated read with block-boundary watchdog renewal",
+    "Auto-ID layout/idle binding and native nibble/byte fault regressions",
+    "contact gates stop Read on failure and retain the same parallel port",
+    "Pixel toolbar live theme changes and Pin Check preference round-trips",
+    "32 byte-identical embedded SVGs in .deb and portable; no vendor executable or external icons tree"
   ],
   "hardware_operations": false,
   "gtk_version": "4.24.1",
@@ -24,7 +28,7 @@
   "vendor_inputs_included": false,
   "local_research_included": false,
   "artifacts": {
-    "free48_0.8.6_amd64.deb": "efb09b57f45ea9e62c11e0a9e9e6017d8208dbb2ca8c80376ad06392344b0d00",
-    "free48-0.8.6-ubuntu26.10-amd64.tar.gz": "abeac1f9871a896683d29a3052c114d4a3c1f3b07b11e363a504e365c5632d27"
+    "free48_0.8.7_amd64.deb": "758d924d8dd72349f31bbcfebceb91f9868446c403c43f47a36db91a6f948d0b",
+    "free48-0.8.7-ubuntu26.10-amd64.tar.gz": "c209035c8275d4464b0989b3f061b54f285f1f4ad1409a728ccc2503b6a1b03d"
   }
 }

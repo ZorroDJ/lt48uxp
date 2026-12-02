@@ -30,6 +30,8 @@ Icons follow the GTK light/dark theme and are embedded in the application.
 Source-supported parallel operations connect on demand;
 manual device selection does not require Auto-ID first.
 
+![Free48 0.8.7 — Pixel toolbar and parallel LabTool-48](docs/images/free48-0.8.7.png)
+
 Version 0.8.6 imports lt48uxp's serial/page watchdog renewal and LED
 status/watchdog fixes, with matching GUI status text.
 

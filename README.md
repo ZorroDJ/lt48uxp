@@ -16,8 +16,7 @@ parallel-port support alongside USB.
 
 Version **0.8.7** syncs lt48uxp's 20261202.1 Auto-ID fixes and adds the shared
 contact precheck to Free48's dedicated parallel EPROM Read, plus an original-style
-Pixel toolbar with a persistent Pin Check toggle. Subsequent patches
-increment the third component (0.8.8, 0.8.9, ...) until 1.0.
+Pixel toolbar with a persistent Pin Check toggle.
 
 Auto-ID now loads a verified baseline FPGA, supports explicit 40-pin JEDEC/ROM
 layouts and the corrected 42-pin word profile, and constrains matches by package

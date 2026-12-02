@@ -1,5 +1,5 @@
 {
-  "build": "0.1.0-test.20261130.1",
+  "build": "0.1.0-test.20261202.1",
   "depends": "libc6 (>= 2.38), libglib2.0-0t64 (>= 2.76.0), libgtk-4-1 (>= 4.12.0), libusb-1.0-0 (>= 2:1.0.16)",
   "checks": [
     "source build",

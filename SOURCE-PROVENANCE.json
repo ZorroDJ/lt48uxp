@@ -1518,7 +1518,7 @@
     "packaging/build-packages.py": "55204232ab108fcd232ed2519002f5657653585fca7d5c19ce2ce9421548f640",
     "packaging/check-source.py": "4b7b53a61d6b7bedf245fc51b2d26d3ad347b4c11c8b4878d17790859fc6d65c",
     "packaging/labtool48.desktop": "29f28c47c381e9986a20f4f405fcc87bbcaa766d2020d15ba2beffa4d070fae9",
-    "packaging/test_release.c": "526f90edc28d233a46097ac35001200411e26f62a044d712bd0bf6875c06cff1"
+    "packaging/test_release.c": "fdd89d07b14ad39752be9962f07870c44305c6ac01dfa1940fa775b00ce1117b"
   },
   "release": "0.1.0-test.20261130.1",
   "selection": "Production C plus manifest-declared project-authored NewDeviceLib and local include closure. No vendor resources.",

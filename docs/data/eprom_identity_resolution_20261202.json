@@ -1,0 +1,166 @@
+{
+  "date": "2026-12-02",
+  "status": "offline-qualified",
+  "hardware_tested": false,
+  "user_instruction": "No M27C160 available; finish offline qualification",
+  "prior_audit_commit": "0505088c",
+  "guard": "analysis/simulation-runs/1796204608313253714-eprom-id-qualified-final",
+  "qualification_basis": "All individual test stage results and pad/native/GUI assertions; launcher exit alone does not qualify",
+  "tests": [
+    {
+      "name": "configure",
+      "command": [
+        "cmake",
+        "-S",
+        ".",
+        "-B",
+        "build-desktop"
+      ],
+      "exit_code": 0
+    },
+    {
+      "name": "build",
+      "command": [
+        "cmake",
+        "--build",
+        "build-desktop",
+        "--target",
+        "native-eprom-id-resolution",
+        "labtool48-gtk-eprom-id-test",
+        "labtool48-auto-id-audit-test",
+        "labtool48-auto-id-owner-test",
+        "labtool48-core-test",
+        "labtool48-gtk",
+        "labtool48",
+        "--parallel",
+        "2"
+      ],
+      "exit_code": 0
+    },
+    {
+      "name": "resources",
+      "command": [
+        "build-desktop/native-eprom-id-resolution",
+        "analysis/software-v13.10/rez",
+        "/home/ville/Projects/Labtool48UXP/analysis/eprom-identity-resolution-20261202"
+      ],
+      "exit_code": 0
+    },
+    {
+      "name": "pads",
+      "command": [
+        ".venv-audit/bin/python",
+        "tools/audit_eprom_identity_pads.py"
+      ],
+      "exit_code": 0
+    },
+    {
+      "name": "gui",
+      "command": [
+        "build-desktop/labtool48-gtk-eprom-id-test",
+        "analysis/software-v13.10/rez"
+      ],
+      "exit_code": 0
+    },
+    {
+      "name": "owner",
+      "command": [
+        "build-desktop/labtool48-auto-id-owner-test",
+        "analysis/software-v13.10/rez"
+      ],
+      "exit_code": 0
+    },
+    {
+      "name": "legacy-regression",
+      "command": [
+        "build-desktop/labtool48-auto-id-audit-test",
+        "analysis/software-v13.10/rez"
+      ],
+      "exit_code": 0
+    },
+    {
+      "name": "core",
+      "command": [
+        "build-desktop/labtool48-core-test"
+      ],
+      "exit_code": 0
+    }
+  ],
+  "native_cases": 120,
+  "actual_gui_worker_cases": 4,
+  "legacy_regression_cases": 44,
+  "structural_fpga": {
+    "passed": true,
+    "cases": [
+      {
+        "case": 0,
+        "pad_checks": 736,
+        "passed": true,
+        "trace_sha256": "399ce9b1784bc54ea316a35c465369288d65c25912d714b6ae9a48cf0b02a5b7"
+      },
+      {
+        "case": 1,
+        "pad_checks": 672,
+        "passed": true,
+        "trace_sha256": "6b6b5ccd090ae6e6406eff8ff72450561e6cd531866d983afe661371359c6eb5"
+      },
+      {
+        "case": 2,
+        "pad_checks": 672,
+        "passed": true,
+        "trace_sha256": "6e80c0f2576898bbf3ac2f83b7f8a26e064557331f60a59fa8fe8b0dfde761b5"
+      },
+      {
+        "case": 3,
+        "pad_checks": 672,
+        "passed": true,
+        "trace_sha256": "b4c4edef7d289b1fe9db91404c81fe3b83816610505af1670ab5d13814945332"
+      }
+    ],
+    "hardware": false,
+    "limits": "Actual structural idle FPGA external pads; per-pin digital board wiring and datasheet signature fixtures. No analogue/calibration/contact or physical-chip claim."
+  },
+  "known_limits": [
+    "Actual contributor20/B0 not physically reproduced or root-caused",
+    "Analogue levels and chip signatures are explicit fixture inputs",
+    "Finalizer acknowledgement does not prove interrupted-command hardware recovery",
+    "Low-level custom-transport legacy entry retains caller-owned FPGA precondition"
+  ],
+  "failed_development_runs": [
+    "1796204452519290670-eprom-id-final-qualification",
+    "1796204572906993692-eprom-id-bound-final"
+  ],
+  "fixture_fix": "Cleanup failures injected into the finalizer must report cleanup failure, not successful cleanup",
+  "device_admissions": 0,
+  "release_uploaded": false,
+  "github_messages": false,
+  "sha256": {
+    "CMakeLists.txt": "53097b4621deca961de998f303ede7d1cff1ebf63e6d74bd4a2854e947c5478f",
+    "c/apps/gtk/main.c": "a6102b74f4a5a6643110f6e1d69b14621018b5595c8ee88212a242e00cafb171",
+    "c/include/labtool48/labtool48.h": "fc3c2ddc164eb1d57fa799c16e53ae96476cf6af3827838b0a629f5809bd8752",
+    "c/src/auto_id.c": "41dd0a2cd0b310e89569f17cfb7934723e82b102220f77594e77f0b6458e6134",
+    "c/src/internal.h": "849a0d991fe3701d6319249af4a24a78c6912a93a818638d04f81f2c9c9bf5d7",
+    "c/src/usb_libusb.c": "8caa79ffe76b6395898835ad74e2031b350497f59c0e309c409305a1ae99699b",
+    "c/tests/test_auto_id_audit.c": "e67c32381d699274f3f3ecf82e9c39975fbad1ff99a5ecec3e6c2c1f40e14365",
+    "c/tests/test_auto_id_owner.c": "1531ffba460a7420f67272c1f982adbaff29b8a1e9da7ed77ad025febc20c49e",
+    "c/tests/test_gtk_eprom_id.c": "79aab3260590f4697927cac5349e37fb2608aa6982b574fefaf5c3b34c190225",
+    "tools/audit_eprom_identity_pads.py": "66c37975348c0f69009fc9671fc9c4b14c26b9e78ccc9a9eb883b31252b65ab7",
+    "tools/native_eprom_id_resolution.c": "c12570f9e8acca886eca6457cb6a58cc2958bc6925601e66ce92a156b73d68ff",
+    "NewDeviceLib/sources/eprom-auto-id/word_pinouts.h": "e68cd180e075f701c678d294d823f6894157a1fe8681af6fe343a9f6a1fab177",
+    "analysis/eprom-identity-resolution-20261202/0.trace": "399ce9b1784bc54ea316a35c465369288d65c25912d714b6ae9a48cf0b02a5b7",
+    "analysis/eprom-identity-resolution-20261202/1.trace": "6b6b5ccd090ae6e6406eff8ff72450561e6cd531866d983afe661371359c6eb5",
+    "analysis/eprom-identity-resolution-20261202/2.trace": "6e80c0f2576898bbf3ac2f83b7f8a26e064557331f60a59fa8fe8b0dfde761b5",
+    "analysis/eprom-identity-resolution-20261202/3.trace": "b4c4edef7d289b1fe9db91404c81fe3b83816610505af1670ab5d13814945332",
+    "analysis/eprom-identity-resolution-20261202/build.log": "2ac38d740e90cc72d5cca57881da45227f94cda120c43f6f3d1aa9b7f1aee91c",
+    "analysis/eprom-identity-resolution-20261202/configure.log": "fcb94361d62a5ea6c9aec950e9f506d156cd50708c39bbb32db18c49e4fb5ec1",
+    "analysis/eprom-identity-resolution-20261202/core.log": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "analysis/eprom-identity-resolution-20261202/gui.log": "6bee86e2b29ddcb78547e5fafdbe7746ce4691d691115d7bcfc0e2688dd311e9",
+    "analysis/eprom-identity-resolution-20261202/legacy-regression.log": "1e07836d278340ee5b4ea99692ce06cb8f3604a07c81ffa2c1dcbcec5b794c35",
+    "analysis/eprom-identity-resolution-20261202/owner.log": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "analysis/eprom-identity-resolution-20261202/pads.json": "434fe3fb090b4a698d8514c58715f46662f4cf0d4983181e66fc3d8162e699ac",
+    "analysis/eprom-identity-resolution-20261202/pads.log": "31b6ce4879c323c39e4fa1fcd806fad97f0d8f57d7164e785965ab098e9d9fc9",
+    "analysis/eprom-identity-resolution-20261202/resources.log": "44396cae012bfef279040571426cf7441b686b882360df2622031983bed68e28",
+    "analysis/eprom-identity-resolution-20261202/run.py": "daa8dfadc3fb036e385cb41db5c93cddab9de036f7a4cf4bc2e485528ab5db5f",
+    "analysis/eprom-identity-resolution-20261202/tests.json": "7a5187a03767361ae2deec8f385cfe654470ca0bf1fdd912fafac2c38042e392"
+  }
+}

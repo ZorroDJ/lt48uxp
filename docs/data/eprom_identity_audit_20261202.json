@@ -1,0 +1,106 @@
+{
+  "schema": 1,
+  "date": "2026-12-02",
+  "task": "Audit EPROM identity detection",
+  "complete": true,
+  "hardware_access": false,
+  "release_uploaded": false,
+  "github_messages_sent": false,
+  "new_device_admissions": 0,
+  "source_sha256": "f2d49c20757eb99748e91a497f5849e26bf14167726f77a9f313a79244701c12",
+  "recipes_compared": 6,
+  "original_x86_cases": 12,
+  "native_cases": 44,
+  "native_owner_regression_passed": true,
+  "core_regression_passed": true,
+  "production_cli_gtk_built": true,
+  "guard": "analysis/simulation-runs/1796203411474301781-eprom-identity-delivery",
+  "sampled_peak_audit_memory_bytes": 425013248,
+  "source_guard": "analysis/simulation-runs/1796203484192054844-eprom-identity-original-final",
+  "fixed": [
+    "shifted insertion rejected before signature voltage",
+    "original reset restored between retry attempts",
+    "A0 explicitly low before manufacturer sampling",
+    "FFFF retried when patterns remain",
+    "hardware candidates constrained by carrier pin count and memory category",
+    "GUI preserves rejected raw IDs and distinguishes no compatible candidates"
+  ],
+  "unresolved": [
+    "native/GUI Auto-ID lacks verified baseline FPGA preflight",
+    "single 40-pin automatic recipe incompatible with ROM-layout MX27C4100/TC574200 group",
+    "M27C160 reported raw20/B0 versus specified20/B1; false32-pin flash candidate now rejected"
+  ],
+  "boundaries": [
+    "Transport, clock, DAC conversion and hardware effects are explicit hooks.",
+    "This proves source host sequence and native table equality, not electrical acquisition or FPGA precondition."
+  ],
+  "jobs": [
+    {
+      "name": "configure",
+      "command": [
+        "cmake",
+        "-S",
+        ".",
+        "-B",
+        "build-desktop"
+      ],
+      "exit_code": 0
+    },
+    {
+      "name": "build",
+      "command": [
+        "cmake",
+        "--build",
+        "build-desktop",
+        "--target",
+        "labtool48-auto-id-audit-test",
+        "labtool48-auto-id-owner-test",
+        "labtool48-core-test",
+        "labtool48-gtk",
+        "labtool48",
+        "--parallel",
+        "2"
+      ],
+      "exit_code": 0
+    },
+    {
+      "name": "audit",
+      "command": [
+        "build-desktop/labtool48-auto-id-audit-test",
+        "analysis/software-v13.10/rez"
+      ],
+      "exit_code": 0
+    },
+    {
+      "name": "owner",
+      "command": [
+        "build-desktop/labtool48-auto-id-owner-test",
+        "analysis/software-v13.10/rez"
+      ],
+      "exit_code": 0
+    },
+    {
+      "name": "core",
+      "command": [
+        "build-desktop/labtool48-core-test"
+      ],
+      "exit_code": 0
+    }
+  ],
+  "development_failures": [
+    "Initial build requested new target before CMake regeneration; no tests ran. Corrected by explicit configure."
+  ],
+  "inputs": {
+    "c/src/auto_id.c": "19406279d603835ff6f15330c168a68a1ae14b668752a46dd73cc45173837377",
+    "c/src/installation.c": "7e43d3ff89dda6e83f4ba5867b4e893cfc930cb9d1fb566dc9e5b66a263445ff",
+    "c/apps/gtk/main.c": "c45547054dbba4b9c17efcd17eef719961a9a492841903785138c97979d0cb96",
+    "c/include/labtool48/labtool48.h": "bdaa9585a57c05ddf8cee67f841af7642e3db956812c36ec1cb1f9eb9ffcc1d1",
+    "c/tests/test_auto_id_audit.c": "183b9176befb5e920752240a29848eb1413f267c3625de0178c9b8006b73acf2",
+    "tools/audit_eprom_identity.py": "a1cf779ebbe19a73ec13568a69e3f620f1356921cf6b84fc8538d19bf50b307e",
+    "build-desktop/liblabtool48.so": "bab6e501bd3d75a14668307b440406561cf866a5eb060f66aaa62f265707d34a",
+    "build-desktop/labtool48": "06d01da9c10aebf86448208e4cf6943ca86fe22d8a4c290abe989911c94199ea",
+    "build-desktop/labtool48-gtk": "28ac50f957b23d2f5847dcd14255f3e1f59b4cbef631d221b5d4d3bb05713ed8",
+    "analysis/eprom-identity-audit-20261202/source-audit.json": "8566520d0910401d1bfbd740a80a1911c1b71e82f8a9871e16995da2c2888c4e",
+    "analysis/eprom-identity-audit-20261202/tests.json": "4e40f896d92f9d497be9adcdaa4d779f9a06ae1db5ae7ffd0989cd0460acec03"
+  }
+}

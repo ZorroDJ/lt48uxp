@@ -1,6 +1,6 @@
 # LT48UXP — independent Linux programmer software
 
-Build **0.1.0-test.20261130.1**, Ubuntu **26.04 amd64**. Limited-test prerelease.
+Build **0.1.0-test.20261202.1**, Ubuntu **26.04 amd64**. Limited-test prerelease.
 This repository now includes the project's native C library, CLI, GTK 4 GUI,
 authored NewDeviceLib and a standalone CMake build. The existing `fpga-idle/`
 project-generated Verilog study is retained.
@@ -8,12 +8,25 @@ project-generated Verilog study is retained.
 **No original vendor software, databases, firmware or imported private caches
 are supplied.** Obtain your own matching resources separately. The source publication omission from the previous release is corrected; `core.c` is now tracked and packaging checks source completeness. Packages are available under [Releases](https://github.com/ashurbanipal-labs/lt48uxp/releases).
 
+## This release
+
+Fixes issue #7: Auto-ID refreshes its own watchdog and loads the verified
+bring-your-own idle FPGA before probing. The legacy EPROM Read path now runs
+the shared contact check. Invalid IDs and incompatible package matches are
+rejected. For 40-pin EPROMs, choose the correct JEDEC or ROM pinout before
+identification; these pinouts are electrically different.
+
+Intel 27128A/B identification and contacts passed live, including Auto-ID after
+15 seconds without Comm Test. M27C160 and the 40-pin word profiles passed
+offline qualification; their contributor hardware retest remains outstanding.
+See [qualification details](docs/EPROM_IDENTITY_RESOLUTION.md).
+
 ## Install the Ubuntu package
 
-Download `lt48uxp_0.1.0-test.20261130.1_amd64.deb`, then:
+Download `lt48uxp_0.1.0-test.20261202.1_amd64.deb`, then:
 
 ```bash
-sudo apt install ./lt48uxp_0.1.0-test.20261130.1_amd64.deb
+sudo apt install ./lt48uxp_0.1.0-test.20261202.1_amd64.deb
 ```
 
 Launch **LabTool-48UXP** from the application menu, or run `labtool48-gtk`.
@@ -31,7 +44,7 @@ Dependencies are declared by the `.deb` and resolved by apt.
 
 ## Extract-and-run alternative
 
-Extract `lt48uxp-0.1.0-test.20261130.1-ubuntu26.04-amd64.tar.gz`, enter its
+Extract `lt48uxp-0.1.0-test.20261202.1-ubuntu26.04-amd64.tar.gz`, enter its
 `lt48uxp` directory, install runtime dependencies and run:
 
 ```bash

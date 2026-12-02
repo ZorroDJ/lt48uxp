@@ -1451,6 +1451,12 @@ typedef struct lt48_auto_id_eprom_plan_info {
     unsigned char provider_sha256[LT48_SHA256_SIZE];
 } lt48_auto_id_eprom_plan_info;
 
+typedef enum lt48_auto_id_eprom_layout {
+    LT48_AUTO_ID_LAYOUT_AUTO = 0,
+    LT48_AUTO_ID_LAYOUT_JEDEC40 = 1,
+    LT48_AUTO_ID_LAYOUT_ROM40 = 2
+} lt48_auto_id_eprom_layout;
+
 typedef struct lt48_auto_id_eprom_preparation {
     lt48_auto_id_eprom_plan_info plan;
     uint8_t bus_number;
@@ -2937,9 +2943,28 @@ LT48_API lt48_status lt48_auto_id_eprom_prepare(
     uint16_t explicit_pin_hint,
     lt48_auto_id_eprom_preparation *out_preparation
 );
+/* Bind an explicit 40-pin layout; AUTO refuses an ambiguous 40-pin socket.
+ * Other pin counts use their matching layout. Binds the required idle and
+ * authored word-profile contract; use this for native arming. No USB access. */
+LT48_API lt48_status lt48_auto_id_eprom_prepare_layout(
+    uint8_t bus, uint8_t address, int signature, int has_pin_hint,
+    uint16_t pin_hint, lt48_auto_id_eprom_layout layout,
+    lt48_auto_id_eprom_preparation *out);
+/* Recover and validate the layout bound by the preparation digest. Keeps the
+ * existing preparation structure's binary layout unchanged. */
+LT48_API lt48_status lt48_auto_id_eprom_preparation_layout(
+    const lt48_auto_id_eprom_preparation *, lt48_auto_id_eprom_layout *out);
+/* Native owner requires the verified BYO idle image. Legacy execute without
+ * resources refuses execution; it no longer inherits an unknown FPGA image. */
+LT48_API lt48_status lt48_programmer_execute_auto_id_eprom_with_resources(
+    lt48_programmer *, const lt48_auto_id_eprom_preparation *,
+    const unsigned char *idle, size_t idle_size, unsigned timeout_ms,
+    lt48_auto_id_eprom_execution_result *out);
 /*
  * Execute the recovered provider over an already owned and initialized
- * transport. This API does not open USB. It always attempts controller
+ * transport, with the expected baseline FPGA already loaded by the caller.
+ * USB initialization alone does not establish that FPGA precondition.
+ * This API does not open USB. It always attempts controller
  * finalizer 49 aa 55, including probe, signature and transport-failure exits.
  */
 LT48_API lt48_status lt48_auto_id_eprom_execute(

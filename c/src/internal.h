@@ -478,3 +478,9 @@ unsigned lt48_small_eprom_is_hyundai18_internal(const lt48_small_eprom_resources
 unsigned lt48_small_eprom_is_hyundai13_internal(const lt48_small_eprom_resources*);
 
 lt48_status lt48_contact_dispatcher_load_internal(const char *, unsigned char [476]);
+
+/* Mandatory baseline and typed pinout for the normal native Auto-ID owner. */
+lt48_status lt48_auto_id_eprom_execute_resources_internal(
+    const lt48_protocol_transport *, void *, const lt48_auto_id_eprom_preparation *,
+    const unsigned char *, size_t, lt48_auto_id_eprom_execution_result *);
+int lt48_auto_id_idle_valid_internal(const unsigned char *, size_t);

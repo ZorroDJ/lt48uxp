@@ -144,6 +144,7 @@ typedef struct app_widgets {
     GtkWidget *auto_id_vendor_list;
     GtkWidget *auto_id_list;
     GtkWidget *auto_id_status;
+    GtkWidget *auto_id_layout;
     GtkWidget *auto_id_accept_button;
     GtkWidget *catalogue_cancel_button;
     GtkWidget *query_entry;
@@ -602,6 +603,7 @@ typedef struct eprom_auto_id_task {
     uint8_t bus;
     uint8_t address;
     unsigned timeout_ms;
+    lt48_auto_id_eprom_layout layout;
 } eprom_auto_id_task;
 
 typedef struct eprom_auto_id_result {
@@ -664,6 +666,7 @@ typedef struct prepared_read {
     uint8_t bus;
     uint8_t address;
     int overwrite_output;
+    unsigned socket_contact_bypass;
 } prepared_read;
 
 typedef struct read_task {
@@ -4020,6 +4023,7 @@ static lt48_status prepare_selected_read(
         lt48_installation_path(widgets->installation)
     );
     request->device_index = widgets->selected_device_index;
+    request->socket_contact_bypass = widgets->socket_contact_bypass;
     status = build_prepared_read(widgets->installation, request);
     if (status != LT48_OK) prepared_read_clear(request);
     return status;
@@ -5512,10 +5516,13 @@ static void eprom_auto_id_worker(
     lt48_context *context = NULL;
     lt48_programmer *programmer = NULL;
     lt48_transport_info transport;
+    unsigned char *idle=NULL;size_t idle_size=0;
     (void)source_object;
     (void)cancellable;
-    result->status = lt48_auto_id_eprom_prepare(
-        request->bus, request->address, 1, 0, 0u, &preparation);
+    result->status = lt48_auto_id_eprom_prepare_layout(
+        request->bus, request->address, 1, 0, 0u, request->layout, &preparation);
+    if(result->status==LT48_OK)
+        result->status=lt48_installation_idle_fpga(request->installation_path,&idle,&idle_size);
     if (result->status == LT48_OK)
         result->status = lt48_context_create(&context);
     if (result->status == LT48_OK)
@@ -5529,9 +5536,10 @@ static void eprom_auto_id_worker(
             programmer, &preparation,
             LT48_AUTO_ID_EPROM_HARDWARE_AUTHORIZATION);
     if (result->status == LT48_OK)
-        result->status = lt48_programmer_execute_auto_id_eprom(
-            programmer, &preparation, request->timeout_ms,
+        result->status = lt48_programmer_execute_auto_id_eprom_with_resources(
+            programmer, &preparation, idle, idle_size, request->timeout_ms,
             &result->execution);
+    free(idle);
     lt48_programmer_close(programmer);
     lt48_context_destroy(context);
     if (result->status == LT48_OK)
@@ -5560,11 +5568,17 @@ static void eprom_auto_id_finished(
         G_TASK(async_result), NULL);
     (void)source;
     gtk_widget_set_sensitive(widgets->auto_id_button, TRUE);
+    if(widgets->auto_id_layout)gtk_widget_set_sensitive(widgets->auto_id_layout,TRUE);
     if (result == NULL || result->status != LT48_OK) {
-        char *message = g_strdup_printf(
-            "Auto-ID failed: %s",
-            result == NULL ? "no result" :
-                             lt48_status_string(result->status));
+        char *message = result != NULL && result->status==LT48_UNSUPPORTED &&
+            result->execution.socket.package_pin_count==40 ?
+            g_strdup("40-pin EPROM: choose JEDEC or ROM pinout, then Identify again. No signature voltage applied.") :
+            result != NULL && result->execution.has_signature ?
+            g_strdup_printf("Auto-ID failed: %s (%u-pin raw IDs %04X/%04X); no identity accepted.",
+                lt48_status_string(result->status), result->execution.socket.package_pin_count,
+                result->execution.manufacturer_id, result->execution.device_id) :
+            g_strdup_printf("Auto-ID failed: %s", result == NULL ? "no result" :
+                lt48_status_string(result->status));
         gtk_label_set_text(GTK_LABEL(widgets->device_status), message);
         gtk_label_set_text(GTK_LABEL(widgets->auto_id_status), message);
         if (widgets->read_preparation != NULL)
@@ -5639,12 +5653,14 @@ static void eprom_auto_id_finished(
     {
         char *message = g_strdup_printf(
             "Auto-ID: %u-pin device, manufacturer ID 0x%02x, device ID "
-            "0x%02x — %zu candidate%s; best match selected.",
+            "0x%02x — %zu compatible candidate%s. %s",
             result->execution.socket.package_pin_count,
             result->execution.manufacturer_id,
             result->execution.device_id,
             result->candidate_count,
-            result->candidate_count == 1u ? "" : "s");
+            result->candidate_count == 1u ? "" : "s",
+            result->candidate_count == 0u ? "No compatible catalogue entry; select manually." :
+                                            "Confirm the part marking.");
         gtk_label_set_text(GTK_LABEL(widgets->device_status), message);
         gtk_label_set_text(GTK_LABEL(widgets->auto_id_status), message);
         if (widgets->read_preparation != NULL)
@@ -5664,6 +5680,7 @@ static void eprom_auto_id_finished(
 
 static void plan_eprom_auto_id(GtkButton *button, gpointer user_data) {
     app_widgets *widgets = user_data;
+    if(!gtk_widget_get_sensitive(widgets->auto_id_button))return;
     eprom_auto_id_task *request;
     GTask *task;
     uint8_t bus;
@@ -5700,6 +5717,9 @@ static void plan_eprom_auto_id(GtkButton *button, gpointer user_data) {
     request->bus = bus;
     request->address = address;
     request->timeout_ms = 2000u;
+    request->layout=widgets->auto_id_layout ?
+        (lt48_auto_id_eprom_layout)gtk_drop_down_get_selected(GTK_DROP_DOWN(widgets->auto_id_layout)) : LT48_AUTO_ID_LAYOUT_AUTO;
+    if(widgets->auto_id_layout)gtk_widget_set_sensitive(widgets->auto_id_layout,FALSE);
     gtk_widget_set_sensitive(widgets->auto_id_button, FALSE);
     gtk_label_set_text(GTK_LABEL(widgets->device_status),
                        "Identifying inserted EPROM…");
@@ -5707,6 +5727,13 @@ static void plan_eprom_auto_id(GtkButton *button, gpointer user_data) {
     g_task_set_task_data(task, request, eprom_auto_id_task_free);
     g_task_run_in_thread(task, eprom_auto_id_worker);
     g_object_unref(task);
+}
+
+static void auto_id_layout_changed(GObject *object,GParamSpec *spec,gpointer data) {
+    (void)object;(void)spec;app_widgets *w=data;
+    clear_list(w->auto_id_vendor_list);clear_list(w->auto_id_list);
+    if(w->auto_id_candidate_evidence)g_array_set_size(w->auto_id_candidate_evidence,0);
+    gtk_widget_set_sensitive(w->auto_id_accept_button,FALSE);
 }
 
 static void search_entry_activated(GtkEntry *entry, gpointer user_data) {
@@ -6874,6 +6901,10 @@ static void read_prepare_worker(
             "\nOriginal-software source audit; hardware testing pending.", NULL);
         g_free(result->message); result->message = message;
     }
+    if(result->status==LT48_OK&&request->socket_contact_bypass) {
+        char *notice=g_strconcat("WARNING: socket contact check BYPASSED for fixture.\n",result->message,NULL);
+        g_free(result->message);result->message=notice;
+    }
     lt48_installation_close(installation);
     g_task_return_pointer(task, result, read_prepare_result_free);
 }
@@ -6979,6 +7010,7 @@ static void start_read_preparation(app_widgets *widgets) {
     work->request.installation_path = g_strdup(
         lt48_installation_path(widgets->installation));
     work->request.device_index = widgets->selected_device_index;
+    work->request.socket_contact_bypass = widgets->socket_contact_bypass;
     work->plan_report = g_strdup(plan_report == NULL ? "" : plan_report);
     work->input_revision = widgets->operation_input_revision;
     widgets->operation_prepare_cancellable = g_cancellable_new();
@@ -9269,6 +9301,9 @@ static lt48_m37_id_choice decide_selected_device_id(
     return choice;
 }
 
+static lt48_status initialize_with_contacts(app_widgets *,const char *,size_t,
+    unsigned,GCancellable *,lt48_programmer *,unsigned,lt48_transport_info *,char **,unsigned *);
+
 static void execute_read_worker(
     GTask *task, gpointer source_object, gpointer task_data,
     GCancellable *cancellable
@@ -9309,9 +9344,14 @@ static void execute_read_worker(
         }
     }
     if (status == LT48_OK) {
-        status = lt48_programmer_transport_initialize(
-            programmer, (unsigned)request->timeout, &ready
-        );
+        status = initialize_with_contacts(widgets,request->installation_path,
+            request->device_index,request->socket_contact_bypass,cancellable,
+            programmer,(unsigned)request->timeout,&ready,&message,NULL);
+        if(status==LT48_OK) {
+            g_mutex_lock(&widgets->progress_mutex);
+            widgets->active_programmer=programmer;
+            g_mutex_unlock(&widgets->progress_mutex);
+        }
     }
     if (status == LT48_OK && g_cancellable_is_cancelled(cancellable)) {
         status = LT48_CANCELLED;
@@ -9355,7 +9395,7 @@ static void execute_read_worker(
             );
     }
     if (status != LT48_OK) {
-        message = g_strdup_printf(
+        if(message==NULL)message = g_strdup_printf(
             "Read failed: %s\nOperation: %s (%zu transactions) · "
             "finalization: %s · recovery: %s · failures: %zu",
             lt48_status_string(status),
@@ -9398,6 +9438,10 @@ static void execute_read_worker(
     );
 
 done:
+    if(request->socket_contact_bypass) {
+        char *notice=g_strconcat("WARNING: socket contact check BYPASSED for fixture.\n",message?message:"Read failed",NULL);
+        g_free(message);message=notice;
+    }
     if (stream != NULL) {
         (void)g_output_stream_close(G_OUTPUT_STREAM(stream), NULL, NULL);
         g_clear_object(&stream);
@@ -9731,18 +9775,19 @@ static void contact_pin_list(GString *text,const uint32_t masks[2]) {
 /* This wrapper replaces every initializer in normal GUI operation dispatch.
  * The contact check runs on the same claimed handle before the owner starts.
  * Settings bypass is captured in the prepared request; engine checks stay active. */
-static lt48_status operation_contact_initialize(operation_execute_task *work,
-    lt48_programmer *programmer,unsigned timeout,lt48_transport_info *ready) {
+static lt48_status initialize_with_contacts(app_widgets *widgets,const char *path,
+    size_t device,unsigned bypass,GCancellable *cancel,lt48_programmer *programmer,
+    unsigned timeout,lt48_transport_info *ready,char **failure,unsigned *checks) {
     lt48_installation *installation=NULL;lt48_contact_check_profile profile;
     lt48_status st=LT48_OK;
-    if(!work->request->socket_contact_bypass) {
-        st=lt48_installation_open(work->request->installation_path,&installation);
+    if(!bypass) {
+        st=lt48_installation_open(path,&installation);
         if(st==LT48_OK)st=lt48_installation_contact_check_profile(installation,
-            work->request->device_index,&profile);
+            device,&profile);
         lt48_installation_close(installation);
 
         if(st!=LT48_OK) {
-            g_free(work->contact_failure);work->contact_failure=g_strdup_printf(
+            g_free(*failure);*failure=g_strdup_printf(
                 "SOCKET CHECK UNAVAILABLE: %s. No device operation started. "
                 "This definition needs an unavailable contact-check route or mask. "
                 "For an intentional fixture, use Options → Socket contact check to explicitly bypass the shared check.",
@@ -9750,19 +9795,19 @@ static lt48_status operation_contact_initialize(operation_execute_task *work,
         }
     }
     st=lt48_programmer_transport_initialize(programmer,timeout,ready);
-    if(st!=LT48_OK||work->request->socket_contact_bypass)return st;
-    st=lt48_programmer_set_cancel_check(programmer,gio_cancelled,work->widgets->read_cancellable);
+    if(st!=LT48_OK||bypass)return st;
+    st=lt48_programmer_set_cancel_check(programmer,gio_cancelled,cancel);
     lt48_contact_check_result checked={0};
     if(st==LT48_OK) {
-        g_mutex_lock(&work->widgets->progress_mutex);
-        work->widgets->active_programmer=programmer;
-        g_mutex_unlock(&work->widgets->progress_mutex);
+        g_mutex_lock(&widgets->progress_mutex);
+        widgets->active_programmer=programmer;
+        g_mutex_unlock(&widgets->progress_mutex);
         st=lt48_programmer_check_contacts(programmer,&profile,timeout,&checked);
-        g_mutex_lock(&work->widgets->progress_mutex);
-        work->widgets->active_programmer=NULL;
-        g_mutex_unlock(&work->widgets->progress_mutex);
+        g_mutex_lock(&widgets->progress_mutex);
+        widgets->active_programmer=NULL;
+        g_mutex_unlock(&widgets->progress_mutex);
     }
-    if(st==LT48_OK){++work->contacts_checked;return st;}
+    if(st==LT48_OK){if(checks)++*checks;return st;}
     GString *message=g_string_new("SOCKET CHECK FAILED — device operation stopped.\n");
     if(checked.capture_completed) {
         g_string_append(message,"Missing contact at ZIF pin(s): ");contact_pin_list(message,checked.missing);
@@ -9771,7 +9816,15 @@ static lt48_status operation_contact_initialize(operation_execute_task *work,
     } else g_string_append_printf(message,"Contact acquisition: %s.",lt48_status_string(st));
     g_string_append_printf(message,"\nContact-check cleanup: %s%s.",
         lt48_status_string(checked.cleanup_status),checked.cleanup_completed?" (completed)":" (not completed)");
-    g_free(work->contact_failure);work->contact_failure=g_string_free(message,FALSE);return st;
+    g_free(*failure);*failure=g_string_free(message,FALSE);return st;
+}
+
+static lt48_status operation_contact_initialize(operation_execute_task *work,
+    lt48_programmer *programmer,unsigned timeout,lt48_transport_info *ready) {
+    return initialize_with_contacts(work->widgets,work->request->installation_path,
+        work->request->device_index,work->request->socket_contact_bypass,
+        work->widgets->read_cancellable,programmer,timeout,ready,
+        &work->contact_failure,&work->contacts_checked);
 }
 
 static lt48_status execute_operation_phase(
@@ -19192,6 +19245,17 @@ static GtkWidget *build_device_page(app_widgets *widgets) {
     gtk_box_append(GTK_BOX(auto_id_actions), auto_id_help);
     gtk_box_append(GTK_BOX(auto_id_actions), auto_id_cancel);
     gtk_box_append(GTK_BOX(auto_id_actions), auto_id_accept);
+    const char *id_layouts[]={"Automatic — 40-pin layout must be selected",
+        "40-pin JEDEC (27C1024 / 27C4096)","40-pin ROM (MX27C4100 / TC574200)",NULL};
+    widgets->auto_id_layout=gtk_drop_down_new_from_strings(id_layouts);
+    gtk_widget_set_tooltip_text(widgets->auto_id_layout,
+        "Two incompatible 40-pin layouts exist. Confirm the package pinout before applying a signature probe.");
+    GtkWidget *identify_again=gtk_button_new_with_label("Identify");
+    g_signal_connect(identify_again,"clicked",G_CALLBACK(plan_eprom_auto_id),widgets);
+    gtk_box_prepend(GTK_BOX(auto_id_actions),identify_again);
+    gtk_box_append(GTK_BOX(auto_id_box),gtk_label_new("5 V EPROM pinout — identification applies 12 V to A9"));
+    gtk_box_append(GTK_BOX(auto_id_box),widgets->auto_id_layout);
+    g_signal_connect(widgets->auto_id_layout,"notify::selected",G_CALLBACK(auto_id_layout_changed),widgets);
     gtk_box_append(GTK_BOX(auto_id_box), widgets->auto_id_status);
     gtk_frame_set_child(
         GTK_FRAME(auto_id_vendor_frame), auto_id_vendor_scroll);

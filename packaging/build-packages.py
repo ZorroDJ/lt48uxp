@@ -3,8 +3,8 @@
 import hashlib,json,os,shutil,subprocess,tarfile,tempfile,sys
 from pathlib import Path
 ROOT=Path(__file__).resolve().parents[1]
-VERSION='0.1.0-test.20261130.1'
-DEB_VERSION='0.1.0~test.20261130.1'
+VERSION='0.1.0-test.20261202.1'
+DEB_VERSION='0.1.0~test.20261202.1'
 build=Path(os.environ.get('LT48_BUILD_DIR',ROOT/'build'))
 out=Path(os.environ.get('LT48_DIST_DIR',ROOT/'dist'));out.mkdir(parents=True,exist_ok=True)
 def run(*args,**kw):return subprocess.run([str(x) for x in args],check=True,**kw)

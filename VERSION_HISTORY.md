@@ -5,6 +5,32 @@ Vendor databases, Windows executables, USB firmware and vendor FPGA/app-let
 payloads remain bring-your-own. Device counts include aliases/package variants;
 audit qualification does not mean every device was physically tested.
 
+## 0.1.0-test.20261202.1 — 2026-12-02
+
+- Initialize/renew the FX2 watchdog for every Auto-ID exchange and cleanup,
+  independently of previous operations or communication tests.
+- Restore the shared contact gate to the separate legacy EPROM Read worker.
+  Failed contacts stop arming; the intentional fixture override remains available.
+- Audit EPROM identity detection: reject shifted insertion before signature
+  voltage setup, reset between retry patterns and restore A0 low before sampling.
+- Constrain hardware EPROM Auto-ID candidates to compatible carrier pin counts
+  and the original memory category. Preserve rejected raw IDs in GUI feedback.
+- Require verified bring-your-own idle FPGA loading before Auto-ID on the same
+  owned handle; missing or altered resources stop execution.
+- Add explicit 40-pin JEDEC/ROM pinout selection; automatic mode applies no
+  signature voltage to an ambiguous 40-pin socket.
+- Correct M27C160 word identification: VPP=VCC=5 V, independent A9 signature
+  voltage, released rail/data pads and explicit address/control levels.
+- Reject invalid manufacturer signatures00/FF/FFFF before automatic catalogue
+  matching. Raw IDs remain unmodified; no physical M27C160 retest is claimed.
+
+Offline native/GUI contact-gate tests and the identity acquisition suite passed:
+120 resource/fault cases, four GUI workers and 2,752 structural FPGA pad checks,
+plus owner/core/legacy regressions. See docs/EPROM_IDENTITY_RESOLUTION.md.
+Live Intel 27128A/B Auto-ID, repeated Auto-ID after 15 seconds without Comm Test,
+and the selected-profile contact check passed. The M27C160 and 40-pin changes
+remain qualified offline; contributor retesting is requested.
+
 ## 0.1.0-test.20261130.1 — 2026-11-30
 
 - Renew the serial Page engine's bridge watchdog between complete data blocks,

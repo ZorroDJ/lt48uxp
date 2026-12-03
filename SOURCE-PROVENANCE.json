@@ -1523,6 +1523,7 @@
     "packaging/build-packages.py": "27f582c2ff6672eba22aca3600208109a4aad2d1b148651527019c314ae7a514",
     "packaging/check-source.py": "325e28040967eb3d7fb0719428d3cc10351e87c99260c75a14e024644da32bd5",
     "packaging/labtool48.desktop": "29f28c47c381e9986a20f4f405fcc87bbcaa766d2020d15ba2beffa4d070fae9",
+    "packaging/test-source-check.py": "56215c84c414c26132e683f32c5f47d831ca5a9ac162a838b314478d364642f1",
     "packaging/test_release.c": "fdd89d07b14ad39752be9962f07870c44305c6ac01dfa1940fa775b00ce1117b"
   },
   "release": "0.1.0-test.20261203.1",

@@ -1,6 +1,10 @@
 # LT48UXP — independent Linux programmer software
 
 Build **0.1.0-test.20261203.1**, Ubuntu **26.04 amd64**. Limited-test prerelease.
+
+![LT48UXP application with captioned toolbar icons](docs/images/lt48uxp-app.png)
+
+*Application interface shown offline, before importing a device library.*
 This repository now includes the project's native C library, CLI, GTK 4 GUI,
 authored NewDeviceLib and a standalone CMake build. The existing `fpga-idle/`
 project-generated Verilog study is retained.

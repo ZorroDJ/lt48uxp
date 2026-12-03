@@ -21,6 +21,7 @@ extern unsigned lt48_addtab_spi_is_spiw6_internal(const lt48_addtab_spi_resource
 #include "property_sheet.h"
 
 #include <gtk/gtk.h>
+#include "toolbar_icons.h"
 #include <glib/gstdio.h>
 #include <errno.h>
 #include <string.h>
@@ -19087,10 +19088,17 @@ static GtkWidget *build_device_page(app_widgets *widgets) {
     static const struct {
         guint index;
         const char *label;
+        toolbar_icon icon;
+        const char *description;
     } quick_operations[] = {
-        {0u, "Read"}, {1u, "Blank"}, {2u, "Program"},
-        {4u, "Verify"}, {6u, "Erase"}, {5u, "Compare"},
-        {8u, "Protect"}, {9u, "Config"}
+        {0u, "Read", TOOL_READ, "Read device contents into the buffer"},
+        {1u, "Blank", TOOL_BLANK, "Check whether the device is blank"},
+        {2u, "Program", TOOL_PROGRAM, "Program the device from the buffer"},
+        {4u, "Verify", TOOL_VERIFY, "Verify device contents against the buffer"},
+        {6u, "Erase", TOOL_ERASE, "Erase the device"},
+        {5u, "Compare", TOOL_COMPARE, "Compare device and buffer contents"},
+        {8u, "Protect", TOOL_PROTECT, "Device memory protection"},
+        {9u, "Config", TOOL_CONFIG, "Device configuration"}
     };
     GtkWidget *page = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
     GtkWidget *quick_bar = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 4);
@@ -19173,13 +19181,20 @@ static GtkWidget *build_device_page(app_widgets *widgets) {
         gtk_button_new_with_label("Rank observations");
     widgets->catalogue_cancel_button =
         gtk_button_new_with_label("Cancel catalogue task");
-    GtkWidget *quick_save = gtk_button_new_with_label("Save");
-    GtkWidget *quick_load = gtk_button_new_with_label("Load");
-    GtkWidget *quick_select = gtk_button_new_with_label("Select");
-    GtkWidget *quick_auto_id = gtk_button_new_with_label("Auto-ID");
-    GtkWidget *quick_edit = gtk_button_new_with_label("Edit");
-    GtkWidget *quick_vector = gtk_button_new_with_label("Vector");
-    GtkWidget *quick_option = gtk_button_new_with_label("Option");
+    GtkWidget *quick_save = toolbar_button_new(
+        "Save", TOOL_SAVE, "Save the buffer to a file");
+    GtkWidget *quick_load = toolbar_button_new(
+        "Load", TOOL_LOAD, "Load a file into the buffer");
+    GtkWidget *quick_select = toolbar_button_new(
+        "Select", TOOL_SELECT, "Select a device");
+    GtkWidget *quick_auto_id = toolbar_button_new(
+        "Auto-ID", TOOL_AUTO_ID, "Identify the inserted EPROM");
+    GtkWidget *quick_edit = toolbar_button_new(
+        "Edit", TOOL_EDIT, "Edit buffer contents");
+    GtkWidget *quick_vector = toolbar_button_new(
+        "Vector", TOOL_VECTOR, "Edit device test vectors");
+    GtkWidget *quick_option = toolbar_button_new(
+        "Options", TOOL_OPTIONS, "Device operation options");
     widgets->toolbar_save_button = quick_save;
     widgets->toolbar_edit_button = quick_edit;
     widgets->toolbar_vector_button = quick_vector;
@@ -19381,8 +19396,9 @@ static GtkWidget *build_device_page(app_widgets *widgets) {
                      G_CALLBACK(quick_auto_id_clicked), widgets);
     for (size_t quick = 0u; quick < G_N_ELEMENTS(quick_operations); ++quick) {
         guint index = quick_operations[quick].index;
-        GtkWidget *action = gtk_button_new_with_label(
-            quick_operations[quick].label);
+        GtkWidget *action = toolbar_button_new(
+            quick_operations[quick].label, quick_operations[quick].icon,
+            quick_operations[quick].description);
         if (index == 9u)
             gtk_box_append(GTK_BOX(quick_bar),
                            gtk_separator_new(GTK_ORIENTATION_VERTICAL));
@@ -21570,10 +21586,17 @@ static void install_application_css(void) {
     gtk_css_provider_load_from_string(
         provider,
         "button.quick-command {"
-        "  min-width: 0;"
-        "  min-height: 28px;"
-        "  padding: 4px 7px;"
-        "}");
+        "  min-width: 40px;"
+        "  min-height: 52px;"
+        "  padding: 6px 5px;"
+        "  border-radius: 6px;"
+        "  background: transparent;"
+        "  box-shadow: none;"
+        "  border: 1px solid transparent;"
+        "}"
+        "button.quick-command:hover { background: alpha(currentColor, 0.08); }"
+        "button.quick-command:active { background: alpha(currentColor, 0.15); }"
+        "button.quick-command label.quick-caption { font-size: 11px; }");
     gtk_style_context_add_provider_for_display(
         gdk_display_get_default(), GTK_STYLE_PROVIDER(provider),
         GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);

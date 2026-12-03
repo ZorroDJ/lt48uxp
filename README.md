@@ -1,6 +1,6 @@
 # LT48UXP — independent Linux programmer software
 
-Build **0.1.0-test.20261202.1**, Ubuntu **26.04 amd64**. Limited-test prerelease.
+Build **0.1.0-test.20261203.1**, Ubuntu **26.04 amd64**. Limited-test prerelease.
 This repository now includes the project's native C library, CLI, GTK 4 GUI,
 authored NewDeviceLib and a standalone CMake build. The existing `fpga-idle/`
 project-generated Verilog study is retained.
@@ -10,23 +10,27 @@ are supplied.** Obtain your own matching resources separately. The source public
 
 ## This release
 
-Fixes issue #7: Auto-ID refreshes its own watchdog and loads the verified
-bring-your-own idle FPGA before probing. The legacy EPROM Read path now runs
-the shared contact check. Invalid IDs and incompatible package matches are
-rejected. For 40-pin EPROMs, choose the correct JEDEC or ROM pinout before
-identification; these pinouts are electrically different.
+- Coloured toolbar icons with visible captions, drawn in C without an icon-theme
+  dependency. Existing commands, keyboard shortcuts and availability are retained.
+- Recognize ST M27C800 DIP-42 mirrored Auto-ID signature `2020/B2B2`.
+- Match ST/SGS-Thomson M27C160 DIP-42 using lower ID bytes `20/B1`, retaining
+  full raw words for diagnostics. Reported `2020/B1B0` remains unmatched: the
+  lower device byte is `B0`. Historical programming timing differences are not
+  merged by this ID correction; device operations remain unchanged.
+- Add the MIT License and explicit AS IS warranty/liability disclaimers.
 
-Intel 27128A/B identification and contacts passed live, including Auto-ID after
-15 seconds without Comm Test. M27C160 and the 40-pin word profiles passed
-offline qualification; their contributor hardware retest remains outstanding.
-See [qualification details](docs/EPROM_IDENTITY_RESOLUTION.md).
+These changes passed offline native and actual GUI worker checks. No new
+hardware qualification or device admissions are claimed. NEC uPD27C4000 has no
+published ID procedure in the inspected NEC datasheet; select it manually.
+See [Auto-ID audit](docs/EPROM_AUTO_ID_REAUDIT_20261203.md) and
+[version history](VERSION_HISTORY.md).
 
 ## Install the Ubuntu package
 
-Download `lt48uxp_0.1.0-test.20261202.1_amd64.deb`, then:
+Download `lt48uxp_0.1.0-test.20261203.1_amd64.deb`, then:
 
 ```bash
-sudo apt install ./lt48uxp_0.1.0-test.20261202.1_amd64.deb
+sudo apt install ./lt48uxp_0.1.0-test.20261203.1_amd64.deb
 ```
 
 Launch **LabTool-48UXP** from the application menu, or run `labtool48-gtk`.
@@ -44,7 +48,7 @@ Dependencies are declared by the `.deb` and resolved by apt.
 
 ## Extract-and-run alternative
 
-Extract `lt48uxp-0.1.0-test.20261202.1-ubuntu26.04-amd64.tar.gz`, enter its
+Extract `lt48uxp-0.1.0-test.20261203.1-ubuntu26.04-amd64.tar.gz`, enter its
 `lt48uxp` directory, install runtime dependencies and run:
 
 ```bash
@@ -145,8 +149,17 @@ whose contents you may alter. [Testing/reporting guide](docs/TESTING.md).
 The packages contain no vendor `.rez`, Windows executable, USB firmware, vendor
 FPGA bitstream or private imported object. The sole shipped applet `.bin` is a
 38-byte routine authored in this project; its assembly and encoder are included.
-No license for vendor material is conveyed. No additional open-source license
-is selected by this publication; dependency licenses continue to apply.
+## License and warranty
+
+Project-authored software and documentation are provided under the
+[MIT License](LICENSE), **AS IS, WITHOUT WARRANTY OF ANY KIND**, including
+implied warranties of merchantability, fitness for a particular purpose and
+noninfringement. The license also disclaims author/copyright-holder liability.
+
+No license for vendor software, databases, firmware or bitstreams is conveyed;
+those resources must be supplied separately. Dependency licenses continue to
+apply. The MIT License is included in both archives and installed by the Debian
+package as `/usr/share/doc/lt48uxp/copyright`.
 
 ## Why “ashurbanipal-labs”?
 

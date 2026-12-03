@@ -3,8 +3,8 @@
 import hashlib,json,os,shutil,subprocess,tarfile,tempfile,sys
 from pathlib import Path
 ROOT=Path(__file__).resolve().parents[1]
-VERSION='0.1.0-test.20261202.1'
-DEB_VERSION='0.1.0~test.20261202.1'
+VERSION='0.1.0-test.20261203.1'
+DEB_VERSION='0.1.0~test.20261203.1'
 build=Path(os.environ.get('LT48_BUILD_DIR',ROOT/'build'))
 out=Path(os.environ.get('LT48_DIST_DIR',ROOT/'dist'));out.mkdir(parents=True,exist_ok=True)
 def run(*args,**kw):return subprocess.run([str(x) for x in args],check=True,**kw)
@@ -25,7 +25,7 @@ with tempfile.TemporaryDirectory(prefix='lt48-pack-') as temp:
    continue
   if not p.is_file():continue
   rel=p.relative_to(stage).as_posix()
-  assert rel.startswith(('usr/bin/','usr/lib/','usr/include/labtool48/','usr/share/applications/','usr/share/labtool48/NewDeviceLib/')),rel
+  assert rel.startswith(('usr/bin/','usr/lib/','usr/include/labtool48/','usr/share/applications/','usr/share/doc/lt48uxp/','usr/share/labtool48/NewDeviceLib/')),rel
   assert p.suffix.lower() not in ('.rez','.exe','.hex','.dll','.sys','.cab','.bit','.mcs','.jed','.svf','.xsvf'),rel
   if p.suffix=='.bin':assert rel=='usr/share/labtool48/NewDeviceLib/applets/atmel-word-timeout-tail.bin',rel
  # Let Debian derive ABI requirements from all three ELF objects.
@@ -42,7 +42,7 @@ with tempfile.TemporaryDirectory(prefix='lt48-pack-') as temp:
  portable=temp/'lt48uxp';shutil.copytree(usr,portable,symlinks=True)
  for name,binary in [('start-lt48uxp','labtool48-gtk'),('lt48-cli','labtool48')]:
   p=portable/name;p.write_text('#!/bin/sh\nset -eu\nHERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)\nexport LT48_NEW_DEVICE_LIB="$HERE/share/labtool48/NewDeviceLib"\nexport LD_LIBRARY_PATH="$HERE/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"\nexec "$HERE/bin/'+binary+'" "$@"\n');p.chmod(0o755)
- for p in ('README.md','BUILD-INFO.json','VERSION_HISTORY.md'):
+ for p in ('README.md','BUILD-INFO.json','VERSION_HISTORY.md','LICENSE'):
   shutil.copy2(ROOT/p,portable/p)
  shutil.copytree(ROOT/'docs',portable/'docs')
  run(portable/'lt48-cli','version','--json')

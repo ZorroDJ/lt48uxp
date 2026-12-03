@@ -5,7 +5,7 @@ from pathlib import Path
 
 def check(root):
     root=Path(root).resolve()
-    required={'CMakeLists.txt','core_sources.cmake','c/src/core.c',
+    required={'LICENSE','CMakeLists.txt','core_sources.cmake','c/src/core.c',
               'c/apps/cli/main.c','c/apps/gtk/main.c','c/apps/gtk/property_sheet.c'}
     listing=root/'core_sources.cmake'
     if listing.is_file():

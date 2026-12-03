@@ -3820,6 +3820,8 @@ static int auto_id_candidate_compare(const void *left_value,
     return left->device_index < right->device_index ? -1 : 1;
 }
 
+#include "../../NewDeviceLib/sources/eprom-auto-id/signature_rules.h"
+
 static lt48_status installation_rank_auto_id(
     const lt48_installation *installation,
     const lt48_auto_id_observation *observation,
@@ -3852,9 +3854,12 @@ static lt48_status installation_rank_auto_id(
             free(candidates);
             return status;
         }
-        if (observation->has_manufacturer_id &&
+        int signature_rule_match = eprom_probe &&
+            (eprom_m27c800_mirrored_signature(&entry, observation) ||
+             eprom_m27c160_lower_signature(&entry, observation));
+        if (!signature_rule_match && observation->has_manufacturer_id &&
             entry.manufacturer_id != observation->manufacturer_id) continue;
-        if (observation->has_device_id &&
+        if (!signature_rule_match && observation->has_device_id &&
             entry.device_id != observation->device_id) continue;
         /* Original Auto Select EPROM defaults to catalogue category zero.
          * A measured socket span is a constraint, not a ranking preference:

@@ -1,0 +1,75 @@
+{
+  "hardware_access": false,
+  "github_mutations": false,
+  "guard": "1796325423110803404-eprom-auto-id-datasheet-audit",
+  "stages": [
+    {
+      "stage": "build",
+      "exit_code": 0
+    },
+    {
+      "stage": "native",
+      "exit_code": 0
+    },
+    {
+      "stage": "gui",
+      "exit_code": 0
+    },
+    {
+      "stage": "original",
+      "exit_code": 0
+    }
+  ],
+  "resolved": "M27C800 DIP42 documented mirrored pair matching",
+  "unresolved": [
+    "M27C160 2020/B1B0 physical acquisition"
+  ],
+  "sha256": {
+    "c/src/installation.c": "cdf241bf6cf5402440fa5db1193464bb782885070e44558804092c71e4e1d3a5",
+    "NewDeviceLib/sources/eprom-auto-id/signature_rules.h": "89e2bd1badc62184c428b362d941c59ad1c239375fda4548e35748678781418c",
+    "c/tests/test_auto_id_audit.c": "41e088394dfaebf80f7ecbcdeb1569934aacf191149d26bb84159b1da708e329",
+    "c/tests/test_gtk_eprom_id.c": "aa0880b8000158b811f926e5ac01bf7b2382230c442e07afbf286fe7a4ad23ab",
+    "tools/audit_eprom_id_catalogue_compare.py": "e2a72fa4b9089ce6572ed9c406d379ff9e18ff427287b08cad34af2aec416fcc",
+    "build-desktop/labtool48-gtk": "ba531cd103dff49c1752bc21d96f0483f91715f7a89d27c65cd6ebd2080108ad",
+    "analysis/eprom-auto-id-20261203/M27C800.pdf": "c5949732c8dd596994cee79a97934362171d8d036dbc758f090c7df2ae1ae08a"
+  },
+  "owner_clarification": "Latest correction: probably NEC uPD27C4000; supersedes earlier Intel assumption. Signature capability remains unverified.",
+  "nec_upd27c4000_followup": {
+    "documented_auto_id": false,
+    "nec_datasheet_pages_inspected": 16,
+    "wrapper_pages": 1,
+    "corroboration": "Lloyd Research L9000/M9000 manual section15.2 page77: Int. Ident. No",
+    "policy": "Manual selection; 10/08 not accepted as identity",
+    "datasheet_sha256": "9ef678cd2f474e6b9f24c1ba1569f3f7fcc15334907d83f6a4f94e0b07809905"
+  },
+  "m27c160_lower_byte_update": {
+    "guard": "1796326796356308855-eprom-auto-id-lower-byte",
+    "stages": [
+      {
+        "stage": "build",
+        "exit_code": 0
+      },
+      {
+        "stage": "native",
+        "exit_code": 0
+      },
+      {
+        "stage": "gui",
+        "exit_code": 0
+      }
+    ],
+    "native_cases": 62,
+    "gui_worker_cases": 7,
+    "hardware_access": false,
+    "matches": "M27C160 DIP42 lower20/B1 only, raw preserved",
+    "programming_changed": false,
+    "programming_revision_difference": "SGS1992 10us pulses vs later ST50us",
+    "sha256": {
+      "NewDeviceLib/sources/eprom-auto-id/signature_rules.h": "1ae8540f5abcd000170b76493a47a2dfcf232cfa0fdff092f955ceeadf393a63",
+      "c/src/installation.c": "cad1b26ee679cb393154e4722459aeabda6fccc539b14a10eacf80cec52c7837",
+      "c/tests/test_auto_id_audit.c": "ae2676d41e3d78ce241be6e31d9f6c59538a17d5ba29e53e54b4f3f9ebf7f85c",
+      "c/tests/test_gtk_eprom_id.c": "f0c966e931fc71a12860aebeb51e1e21e63d45d22804591f5b8c9f428b70ae5c",
+      "build-desktop/labtool48-gtk": "ba531cd103dff49c1752bc21d96f0483f91715f7a89d27c65cd6ebd2080108ad"
+    }
+  }
+}

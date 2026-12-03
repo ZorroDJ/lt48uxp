@@ -5,6 +5,31 @@ Vendor databases, Windows executables, USB firmware and vendor FPGA/app-let
 payloads remain bring-your-own. Device counts include aliases/package variants;
 audit qualification does not mean every device was physically tested.
 
+## 0.1.0-test.20261203.1 — 2026-12-03
+
+- Publish project-authored code and documentation under the MIT License,
+  including its explicit AS IS warranty and liability disclaimers. Include the
+  license in the repository, source archive, portable archive and Debian package.
+  Vendor resources remain bring-your-own and are not licensed by this project.
+
+- Match ST/SGS-Thomson M27C160 DIP-42 Auto-ID using the lower20/B1 bytes
+  across documented upper-byte variants. Preserve full raw words and existing
+  package/category constraints. No programming algorithm change; the historical
+  10µs and later50µs programming specifications are not treated as identical.
+
+- Accept the documented ST M27C800 DIP-42 mirrored Auto-ID signature
+  `2020/B2B2` when matching its byte-valued catalogue identity. Preserve the raw
+  words and restrict the exception to that exact device/pair; M27C160's reported
+  `2020/B1B0` remains unresolved and is not accepted or rewritten.
+
+- Replace the top toolbar's text-only buttons with project-authored coloured
+  vector icons and visible captions, following the approved modernized classic
+  design. Keep the existing command order, callbacks, keyboard shortcuts and
+  device-dependent enabled states. Bottom controls remain text based.
+- Draw icons in C with Cairo for display scaling and independence from installed
+  icon themes. Preserve button accessibility names, explanatory tooltips and
+  muted disabled icons. No vendor artwork or new runtime dependency is included.
+
 ## 0.1.0-test.20261202.1 — 2026-12-02
 
 - Initialize/renew the FX2 watchdog for every Auto-ID exchange and cleanup,

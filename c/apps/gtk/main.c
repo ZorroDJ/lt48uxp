@@ -605,6 +605,7 @@ typedef struct eprom_auto_id_task {
     uint8_t address;
     unsigned timeout_ms;
     lt48_auto_id_eprom_layout layout;
+    unsigned socket_contact_bypass;
 } eprom_auto_id_task;
 
 typedef struct eprom_auto_id_result {
@@ -5520,8 +5521,9 @@ static void eprom_auto_id_worker(
     unsigned char *idle=NULL;size_t idle_size=0;
     (void)source_object;
     (void)cancellable;
-    result->status = lt48_auto_id_eprom_prepare_layout(
-        request->bus, request->address, 1, 0, 0u, request->layout, &preparation);
+    result->status = lt48_auto_id_eprom_prepare_layout_with_contact_policy(
+        request->bus, request->address, 1, 0, 0u, request->layout,
+        request->socket_contact_bypass, &preparation);
     if(result->status==LT48_OK)
         result->status=lt48_installation_idle_fpga(request->installation_path,&idle,&idle_size);
     if (result->status == LT48_OK)
@@ -5561,6 +5563,40 @@ static void eprom_auto_id_worker(
     g_task_return_pointer(task, result, eprom_auto_id_result_free);
 }
 
+/* Keep socket/contact diagnostics distinct from USB discovery failures. */
+static char *eprom_auto_id_failure_message(const eprom_auto_id_result *result) {
+    if (!result) return g_strdup("Auto-ID failed: no result");
+    const lt48_auto_id_eprom_execution_result *e = &result->execution;
+    if (e->socket_probe_completed && e->operation_status == LT48_SOCKET_EMPTY)
+        return g_strdup_printf("Auto-ID: socket empty — no device contacts detected. Insert and reseat the device, then try again.%s",
+            result->status == LT48_CLEANUP_FAILED ? " WARNING: socket cleanup failed." : " No signature voltage applied.");
+    if (e->socket_probe_completed && e->operation_status == LT48_CONTACT_MISMATCH) {
+        GString *pins = g_string_new(NULL);
+        unsigned missing_count = 0;
+        for (unsigned pin=1; pin<=48; ++pin) {
+            unsigned side=pin>24, bit=side?pin-25:24-pin;
+            if (e->socket.missing_contact_mask[side] & (UINT32_C(1)<<bit)) {
+                g_string_append_printf(pins,"%s%u",pins->len?", ":"",pin);
+                ++missing_count;
+            }
+        }
+        char *message = g_strdup_printf(
+            "Auto-ID stopped: missing contact%s at ZIF pin%s %s within the detected %u-pin package. Check seating and adapter wiring. NC pins can also cause this warning; for an intentional fixture use Options → Socket contact check.%s",
+            missing_count == 1 ? "" : "s", missing_count == 1 ? "" : "s",
+            pins->str,e->socket.package_pin_count,
+            result->status == LT48_CLEANUP_FAILED ? " WARNING: socket cleanup failed." : " No signature voltage applied.");
+        g_string_free(pins,TRUE);
+        return message;
+    }
+    if (result->status==LT48_UNSUPPORTED && e->socket.package_pin_count==40)
+        return g_strdup("40-pin EPROM: choose JEDEC or ROM pinout, then Identify again. No signature voltage applied.");
+    if (e->has_signature)
+        return g_strdup_printf("Auto-ID failed: %s (%u-pin raw IDs %04X/%04X); no identity accepted.",
+            lt48_status_string(result->status),e->socket.package_pin_count,
+            e->manufacturer_id,e->device_id);
+    return g_strdup_printf("Auto-ID failed: %s",lt48_status_string(result->status));
+}
+
 static void eprom_auto_id_finished(
     GObject *source, GAsyncResult *async_result, gpointer user_data
 ) {
@@ -5571,15 +5607,7 @@ static void eprom_auto_id_finished(
     gtk_widget_set_sensitive(widgets->auto_id_button, TRUE);
     if(widgets->auto_id_layout)gtk_widget_set_sensitive(widgets->auto_id_layout,TRUE);
     if (result == NULL || result->status != LT48_OK) {
-        char *message = result != NULL && result->status==LT48_UNSUPPORTED &&
-            result->execution.socket.package_pin_count==40 ?
-            g_strdup("40-pin EPROM: choose JEDEC or ROM pinout, then Identify again. No signature voltage applied.") :
-            result != NULL && result->execution.has_signature ?
-            g_strdup_printf("Auto-ID failed: %s (%u-pin raw IDs %04X/%04X); no identity accepted.",
-                lt48_status_string(result->status), result->execution.socket.package_pin_count,
-                result->execution.manufacturer_id, result->execution.device_id) :
-            g_strdup_printf("Auto-ID failed: %s", result == NULL ? "no result" :
-                lt48_status_string(result->status));
+        char *message = eprom_auto_id_failure_message(result);
         gtk_label_set_text(GTK_LABEL(widgets->device_status), message);
         gtk_label_set_text(GTK_LABEL(widgets->auto_id_status), message);
         if (widgets->read_preparation != NULL)
@@ -5654,14 +5682,15 @@ static void eprom_auto_id_finished(
     {
         char *message = g_strdup_printf(
             "Auto-ID: %u-pin device, manufacturer ID 0x%02x, device ID "
-            "0x%02x — %zu compatible candidate%s. %s",
+            "0x%02x — %zu compatible candidate%s. %s%s",
             result->execution.socket.package_pin_count,
             result->execution.manufacturer_id,
             result->execution.device_id,
             result->candidate_count,
             result->candidate_count == 1u ? "" : "s",
             result->candidate_count == 0u ? "No compatible catalogue entry; select manually." :
-                                            "Confirm the part marking.");
+                                            "Confirm the part marking.",
+            result->execution.socket_contact_bypassed ? " SOCKET CONTACT CHECK BYPASSED." : "");
         gtk_label_set_text(GTK_LABEL(widgets->device_status), message);
         gtk_label_set_text(GTK_LABEL(widgets->auto_id_status), message);
         if (widgets->read_preparation != NULL)
@@ -5718,12 +5747,15 @@ static void plan_eprom_auto_id(GtkButton *button, gpointer user_data) {
     request->bus = bus;
     request->address = address;
     request->timeout_ms = 2000u;
+    request->socket_contact_bypass = widgets->socket_contact_bypass;
     request->layout=widgets->auto_id_layout ?
         (lt48_auto_id_eprom_layout)gtk_drop_down_get_selected(GTK_DROP_DOWN(widgets->auto_id_layout)) : LT48_AUTO_ID_LAYOUT_AUTO;
     if(widgets->auto_id_layout)gtk_widget_set_sensitive(widgets->auto_id_layout,FALSE);
     gtk_widget_set_sensitive(widgets->auto_id_button, FALSE);
     gtk_label_set_text(GTK_LABEL(widgets->device_status),
-                       "Identifying inserted EPROM…");
+                       request->socket_contact_bypass ?
+                       "Identifying inserted EPROM — SOCKET CONTACT CHECK BYPASSED…" :
+                       "Checking socket contacts before EPROM identification…");
     task = tracked_task_new(widgets, NULL, eprom_auto_id_finished);
     g_task_set_task_data(task, request, eprom_auto_id_task_free);
     g_task_run_in_thread(task, eprom_auto_id_worker);

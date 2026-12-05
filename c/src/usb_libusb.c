@@ -503,11 +503,11 @@ lt48_status lt48_programmer_arm_auto_id_eprom(
         return LT48_SAFETY_REJECTED;
     status=lt48_auto_id_eprom_preparation_layout(preparation,&layout);
     if(status!=LT48_OK)return status;
-    status = lt48_auto_id_eprom_prepare_layout(
+    status = lt48_auto_id_eprom_prepare_layout_with_contact_policy(
         preparation->bus_number, preparation->device_address,
         preparation->acquire_signature,
         preparation->plan.has_explicit_pin_hint,
-        preparation->plan.explicit_pin_hint, layout, &rebuilt
+        preparation->plan.explicit_pin_hint, layout, preparation->socket_contact_bypass, &rebuilt
     );
     if (status != LT48_OK) return status;
     if (memcmp(&rebuilt.plan, &preparation->plan, sizeof(rebuilt.plan)) != 0 ||
@@ -550,11 +550,11 @@ lt48_status lt48_programmer_execute_auto_id_eprom_with_resources(
     if(!lt48_auto_id_idle_valid_internal(idle,idle_size))return LT48_SAFETY_REJECTED;
     status=lt48_auto_id_eprom_preparation_layout(preparation,&layout);
     if(status!=LT48_OK)return status;
-    status = lt48_auto_id_eprom_prepare_layout(
+    status = lt48_auto_id_eprom_prepare_layout_with_contact_policy(
         preparation->bus_number, preparation->device_address,
         preparation->acquire_signature,
         preparation->plan.has_explicit_pin_hint,
-        preparation->plan.explicit_pin_hint, layout, &rebuilt
+        preparation->plan.explicit_pin_hint, layout, preparation->socket_contact_bypass, &rebuilt
     );
     if (!programmer->interface_claimed ||
         !programmer->auto_id_eprom_armed || status != LT48_OK ||

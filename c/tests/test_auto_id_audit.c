@@ -1,4 +1,6 @@
 #include <labtool48/labtool48.h>
+#include "../src/internal.h"
+#include "../../NewDeviceLib/sources/eprom-auto-id/word_pinouts.h"
 #ifdef __linux__
 #include <sys/prctl.h>
 #endif
@@ -15,6 +17,9 @@ typedef struct fixture {
     unsigned fail_reset;
     uint16_t manufacturer, device;
     unsigned char request[512];
+    const unsigned char *probe_raw;
+    int probe_timeout;
+    unsigned setup_reset;
 } fixture;
 
 static unsigned char reverse(unsigned char n) {
@@ -47,13 +52,15 @@ static lt48_status read_packet(void *ctx,uint8_t ep,unsigned char *p,
         uint32_t mask=((UINT32_C(1)<<(f->recipe.package_pin_count/2))-1)<<f->shifted;
         p[0]=reverse((unsigned char)(mask>>16));p[1]=reverse((unsigned char)(mask>>8));p[2]=reverse((unsigned char)mask);
         p[3]=(unsigned char)mask;p[4]=(unsigned char)(mask>>8);p[5]=(unsigned char)(mask>>16);
+        if(f->probe_timeout)return LT48_TIMEOUT;
+        if(f->probe_raw)memcpy(p,f->probe_raw,12);
         f->id_high=0; /* The original resident47 ends with zero line states. */
     } else if(f->request[0]==9) {
         unsigned attempt=f->reads/2;
         assert(f->request[1]==f->recipe.data_pin_count);
         assert(!memcmp(f->request+2,f->recipe.data_capture_codes,f->recipe.data_pin_count));
         assert(f->id_high==(f->reads&1));
-        assert(f->resets==attempt); /* No live-rail pattern changes. */
+        assert(f->resets==attempt+f->setup_reset); /* No live-rail pattern changes. */
         uint16_t value=(f->reads&1)?(f->device?f->device:0xb800):(attempt+1<(1u<<f->recipe.address_pattern_pin_count)?f->invalid:(f->manufacturer?f->manufacturer:0xc2));
         ++f->reads;p[0]=1;
         for(unsigned b=0;b<f->recipe.data_pin_count;b++)p[b+2]=(value>>b)&1;
@@ -101,6 +108,62 @@ int main(int argc,char **argv) {
         assert(lt48_auto_id_eprom_execute(&t,&word,1,0,0,LT48_AUTO_ID_EPROM_HARDWARE_AUTHORIZATION,&result)==LT48_OK);
         assert(result.manufacturer_id==(1u<<bit)&&result.device_id==(1u<<bit));++cases;
     }
+
+    /* Issue8 real CMD47 captures: missing Q12 must stop BEFORE all ID
+       voltages and reads. The second six bytes are auxiliary evidence, not
+       a second pin bank; preserve them verbatim. */
+    const unsigned char captures[][12]={
+        {0xf8,0xff,0xff,0xfb,0xff,0x1f,0xff,0xf8,0x03,0,0,0},
+        {0,0,0,0,0,0,0,0,0,0,0,0},
+        {0xf8,0xff,0xff,0xff,0xff,0x1f,0xff,0xfc,0x03,0,0,0}};
+    for(unsigned sample=0;sample<3;sample++) {
+        fixture scan={0};lt48_auto_id_eprom_recipe_find(42,&scan.recipe);
+        scan.probe_raw=captures[sample];
+        lt48_status st=lt48_auto_id_eprom_execute(&t,&scan,1,0,0,
+            LT48_AUTO_ID_EPROM_HARDWARE_AUTHORIZATION,&result);
+        assert(result.socket_probe_completed&&result.finalizer_attempted&&result.finalizer_status==LT48_OK);
+        assert(!memcmp(result.socket.raw,captures[sample],12));
+        if(sample<2) {
+            assert(st==(sample?LT48_SOCKET_EMPTY:LT48_CONTACT_MISMATCH));
+            assert(!scan.reads&&!scan.voltage_writes&&!result.signature_attempted&&!result.has_signature&&scan.resets==1);
+            if(!sample)assert(result.socket.missing_contact_mask[1]==4u);
+        } else assert(st==LT48_OK&&scan.reads>0&&result.has_signature);
+        ++cases;
+    }
+    /* Both rows and every interior position, including gaps hidden by their
+       union: infer the same package, then reject before applying rails. */
+    for(unsigned side=0;side<2;side++)for(unsigned bit=1;bit<20;bit++) {
+        unsigned char raw[12];memcpy(raw,captures[2],12);
+        if(side)raw[3+bit/8]&=(unsigned char)~(1u<<(bit%8));
+        else raw[2-bit/8]&=(unsigned char)~(1u<<(7-bit%8));
+        fixture scan={0};lt48_auto_id_eprom_recipe_find(42,&scan.recipe);scan.probe_raw=raw;
+        assert(lt48_auto_id_eprom_execute(&t,&scan,1,0,0,
+            LT48_AUTO_ID_EPROM_HARDWARE_AUTHORIZATION,&result)==LT48_CONTACT_MISMATCH);
+        assert(result.socket.package_pin_count==42&&result.socket.missing_contact_mask[side]==(1u<<bit));
+        assert(!scan.reads&&!scan.voltage_writes&&result.finalizer_status==LT48_OK);++cases;
+    }
+    fixture timed={0};lt48_auto_id_eprom_recipe_find(42,&timed.recipe);timed.probe_timeout=1;
+    assert(lt48_auto_id_eprom_execute(&t,&timed,1,0,0,
+        LT48_AUTO_ID_EPROM_HARDWARE_AUTHORIZATION,&result)==LT48_TIMEOUT);
+    assert(!result.socket_probe_completed&&!timed.reads&&!timed.voltage_writes&&result.finalizer_status==LT48_OK);++cases;
+    /* Explicit fixture bypass is bound, not an unchecked bit in an armed
+       preparation. Empty sockets remain rejected even with the override. */
+    unsigned char *idle=NULL;size_t idle_size=0;
+    assert(lt48_installation_idle_fpga(argv[1],&idle,&idle_size)==LT48_OK);
+    lt48_auto_id_eprom_preparation prep;
+    assert(lt48_auto_id_eprom_prepare_layout(1,2,1,0,0,LT48_AUTO_ID_LAYOUT_AUTO,&prep)==LT48_OK);
+    prep.socket_contact_bypass=1;lt48_auto_id_eprom_layout layout;
+    assert(lt48_auto_id_eprom_preparation_layout(&prep,&layout)==LT48_SAFETY_REJECTED);++cases;
+    for(unsigned bypass=0;bypass<2;bypass++)for(unsigned empty=0;empty<2;empty++) {
+        assert(lt48_auto_id_eprom_prepare_layout_with_contact_policy(1,2,1,0,0,
+            LT48_AUTO_ID_LAYOUT_AUTO,(int)bypass,&prep)==LT48_OK);
+        fixture scan={0};scan.recipe=lt48_id_word42;scan.setup_reset=1;scan.probe_raw=captures[empty];
+        lt48_status st=lt48_auto_id_eprom_execute_resources_internal(&t,&scan,&prep,idle,idle_size,&result);
+        assert(st==(empty?LT48_SOCKET_EMPTY:bypass?LT48_OK:LT48_CONTACT_MISMATCH));
+        assert(result.socket_contact_bypassed==(int)bypass&&result.finalizer_status==LT48_OK);
+        assert(result.signature_attempted==(int)(bypass&&!empty));++cases;
+    }
+    free(idle);
 
     lt48_installation *x=NULL;assert(lt48_installation_open(argv[1],&x)==LT48_OK);
     memset(&result,0,sizeof(result));result.finalizer_attempted=1;result.has_signature=1;

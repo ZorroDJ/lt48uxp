@@ -101,13 +101,17 @@ lt48_status lt48_auto_id_eprom_decode_socket(
     out_observation->left_contact_mask = left;
     out_observation->right_contact_mask = right;
     out_observation->occupied_contact_mask = occupied;
-    if (occupied == 0u) return LT48_NOT_FOUND;
+    if (occupied == 0u) return LT48_SOCKET_EMPTY;
     while (low < 24u && (occupied & (UINT32_C(1) << low)) == 0u) ++low;
     while (high != 0u && (occupied & (UINT32_C(1) << high)) == 0u) --high;
     if (low >= 24u || high < low) return LT48_PROTOCOL_ERROR;
     out_observation->first_half_position = (uint16_t)(low + 1u);
     out_observation->last_half_position = (uint16_t)(high + 1u);
     out_observation->package_pin_count = (uint16_t)((high - low + 1u) * 2u);
+    uint32_t span = ((UINT32_C(1) << (high + 1u)) - 1u) &
+                    ~((UINT32_C(1) << low) - 1u);
+    out_observation->missing_contact_mask[0] = span & ~left;
+    out_observation->missing_contact_mask[1] = span & ~right;
     return LT48_OK;
 }
 
@@ -236,13 +240,23 @@ lt48_status lt48_auto_id_eprom_prepare_layout(
     uint8_t bus, uint8_t address, int signature, int has_hint, uint16_t hint,
     lt48_auto_id_eprom_layout layout, lt48_auto_id_eprom_preparation *out
 ) {
+    return lt48_auto_id_eprom_prepare_layout_with_contact_policy(
+        bus,address,signature,has_hint,hint,layout,0,out);
+}
+
+lt48_status lt48_auto_id_eprom_prepare_layout_with_contact_policy(
+    uint8_t bus, uint8_t address, int signature, int has_hint, uint16_t hint,
+    lt48_auto_id_eprom_layout layout, int bypass,
+    lt48_auto_id_eprom_preparation *out
+) {
+    if (bypass != 0 && bypass != 1) return LT48_INVALID_ARGUMENT;
     if (!out || layout < LT48_AUTO_ID_LAYOUT_AUTO || layout > LT48_AUTO_ID_LAYOUT_ROM40)
         return LT48_INVALID_ARGUMENT;
     lt48_status st=lt48_auto_id_eprom_prepare(bus,address,signature,has_hint,hint,out);
     if(st!=LT48_OK)return st;
     /* Stable byte serialization: no structure padding or host endianness in
        the binding. Include the authored profiles and mandatory idle contract. */
-    static const char tag[]="LT48-ID-REQUIRED-IDLE-v2:1605d610bc48dc5a3878d0633eaaf3473bc01cedbfcf1cff0409d33ad08f0bab";
+    static const char tag[]="LT48-ID-CONTACT-GATE-v3:1605d610bc48dc5a3878d0633eaaf3473bc01cedbfcf1cff0409d33ad08f0bab";
     unsigned char provider[sizeof(tag)+32+3*32]={0};
     memcpy(provider,tag,sizeof(tag));memcpy(provider+sizeof(tag),out->plan.provider_sha256,32);
     const lt48_auto_id_eprom_recipe *profiles[]={&lt48_id_jedec40,&lt48_id_rom40,&lt48_id_word42};
@@ -257,8 +271,10 @@ lt48_status lt48_auto_id_eprom_prepare_layout(
         b[30]=(unsigned char)r->signature_vpp_centivolts;b[31]=(unsigned char)(r->signature_vpp_centivolts>>8);
     }
     lt48_sha256(provider,sizeof(provider),out->plan.provider_sha256);
-    unsigned char binding[65];memcpy(binding,out->confirmation_sha256,32);
+    out->socket_contact_bypass=bypass;
+    unsigned char binding[66];memcpy(binding,out->confirmation_sha256,32);
     memcpy(binding+32,out->plan.provider_sha256,32);binding[64]=(unsigned char)layout;
+    binding[65]=(unsigned char)bypass;
     lt48_sha256(binding,sizeof(binding),out->confirmation_sha256);
     return LT48_OK;
 }
@@ -268,9 +284,9 @@ lt48_status lt48_auto_id_eprom_preparation_layout(
     if(!p||!out)return LT48_INVALID_ARGUMENT;
     for(unsigned layout=0;layout<=LT48_AUTO_ID_LAYOUT_ROM40;layout++) {
         lt48_auto_id_eprom_preparation expected;
-        lt48_status st=lt48_auto_id_eprom_prepare_layout(p->bus_number,p->device_address,
+        lt48_status st=lt48_auto_id_eprom_prepare_layout_with_contact_policy(p->bus_number,p->device_address,
             p->acquire_signature,p->plan.has_explicit_pin_hint,p->plan.explicit_pin_hint,
-            (lt48_auto_id_eprom_layout)layout,&expected);
+            (lt48_auto_id_eprom_layout)layout,p->socket_contact_bypass,&expected);
         if(st!=LT48_OK)return st;
         if(!memcmp(&expected.plan,&p->plan,sizeof(p->plan)) &&
            !memcmp(expected.confirmation_sha256,p->confirmation_sha256,32)) {
@@ -683,7 +699,8 @@ static lt48_status auto_id_execute(
     uint16_t explicit_pin_hint,
     uint32_t authorization,
     lt48_auto_id_eprom_execution_result *out_result,
-    const unsigned char *idle, size_t idle_size, lt48_auto_id_eprom_layout layout
+    const unsigned char *idle, size_t idle_size, lt48_auto_id_eprom_layout layout,
+    int contact_bypass
 ) {
     auto_id_session session;
     struct timespec operation_started;
@@ -733,6 +750,14 @@ static lt48_status auto_id_execute(
     size_t setup_transfers=session.command_transfer_count;
     if(!acquire_signature)session.planned_command_transfer_count=setup_transfers+3u;
     if(status==LT48_OK)status = auto_id_probe(&session, &out_result->socket);
+    /* Decode only runs after a complete twelve-byte capture. Empty and
+     * contact failures are distinct from an absent USB programmer. */
+    out_result->socket_probe_completed = status == LT48_OK || status == LT48_SOCKET_EMPTY;
+    out_result->socket_contact_bypassed = contact_bypass;
+    if (status == LT48_OK && acquire_signature && !contact_bypass &&
+        (out_result->socket.missing_contact_mask[0] |
+         out_result->socket.missing_contact_mask[1]))
+        status = LT48_CONTACT_MISMATCH;
     if (status == LT48_OK && out_result->socket.first_half_position != 1u)
         status = LT48_SAFETY_REJECTED;
     if (status == LT48_OK && has_explicit_pin_hint &&
@@ -784,7 +809,7 @@ static lt48_status auto_id_execute(
 lt48_status lt48_auto_id_eprom_execute(const lt48_protocol_transport *api,void *ctx,
     int signature,int has_hint,uint16_t hint,uint32_t auth,
     lt48_auto_id_eprom_execution_result *out) {
-    return auto_id_execute(api,ctx,signature,has_hint,hint,auth,out,NULL,0,LT48_AUTO_ID_LAYOUT_JEDEC40);
+    return auto_id_execute(api,ctx,signature,has_hint,hint,auth,out,NULL,0,LT48_AUTO_ID_LAYOUT_JEDEC40,0);
 }
 lt48_status lt48_auto_id_eprom_execute_resources_internal(
     const lt48_protocol_transport *api,void *ctx,const lt48_auto_id_eprom_preparation *p,
@@ -796,5 +821,5 @@ lt48_status lt48_auto_id_eprom_execute_resources_internal(
     lt48_status st=lt48_auto_id_eprom_preparation_layout(p,&layout);
     if(st!=LT48_OK)return st;
     return auto_id_execute(api,ctx,p->acquire_signature,p->plan.has_explicit_pin_hint,
-        p->plan.explicit_pin_hint,LT48_AUTO_ID_EPROM_HARDWARE_AUTHORIZATION,out,idle,size,layout);
+        p->plan.explicit_pin_hint,LT48_AUTO_ID_EPROM_HARDWARE_AUTHORIZATION,out,idle,size,layout,p->socket_contact_bypass);
 }

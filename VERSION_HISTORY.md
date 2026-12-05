@@ -5,6 +5,18 @@ Vendor databases, Windows executables, USB firmware and vendor FPGA/app-let
 payloads remain bring-your-own. Device counts include aliases/package variants;
 audit qualification does not mean every device was physically tested.
 
+## 0.1.0-test.20261205.1 — 2026-12-05
+
+- Check both pin rows before EPROM Auto-ID applies signature voltage. Stop on
+  missing contacts and list actual ZIF positions, with singular/plural wording.
+- Distinguish an empty socket from a missing programmer; preserve timeout and
+  cleanup error reporting.
+- Honor the explicit session fixture override for generic Auto-ID contacts.
+  Empty-socket, placement and resource checks remain enforced.
+- Real UXP empty-socket regression passed with no signature-read attempt,
+  successful cleanup and USB interface release. Offline native and GTK tests
+  passed. No device admissions, programming changes or adapter changes.
+
 ## 0.1.0-test.20261203.1 — 2026-12-03
 
 - Publish project-authored code and documentation under the MIT License,

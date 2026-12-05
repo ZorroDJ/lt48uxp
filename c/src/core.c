@@ -44,6 +44,10 @@ const char *lt48_status_string(lt48_status status) {
         return "execution plan failed safety validation";
     case LT48_FIRMWARE_REQUIRED:
         return "verified volatile FX2 firmware is required";
+    case LT48_SOCKET_EMPTY:
+        return "socket empty — no device contacts detected";
+    case LT48_CONTACT_MISMATCH:
+        return "socket contact check failed";
     case LT48_DEVICE_MISMATCH:
         return "device contents do not match";
     default:

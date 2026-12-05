@@ -1,6 +1,6 @@
 # LT48UXP — independent Linux programmer software
 
-Build **0.1.0-test.20261203.1**, Ubuntu **26.04 amd64**. Limited-test prerelease.
+Build **0.1.0-test.20261205.1**, Ubuntu **26.04 amd64**. Limited-test prerelease.
 
 ![LT48UXP application with captioned toolbar icons](docs/images/lt48uxp-app.png)
 
@@ -14,27 +14,27 @@ are supplied.** Obtain your own matching resources separately. The source public
 
 ## This release
 
-- Coloured toolbar icons with visible captions, drawn in C without an icon-theme
-  dependency. Existing commands, keyboard shortcuts and availability are retained.
-- Recognize ST M27C800 DIP-42 mirrored Auto-ID signature `2020/B2B2`.
-- Match ST/SGS-Thomson M27C160 DIP-42 using lower ID bytes `20/B1`, retaining
-  full raw words for diagnostics. Reported `2020/B1B0` remains unmatched: the
-  lower device byte is `B0`. Historical programming timing differences are not
-  merged by this ID correction; device operations remain unchanged.
-- Add the MIT License and explicit AS IS warranty/liability disclaimers.
+- EPROM Auto-ID checks both pin rows before applying signature voltage. It
+  stops on missing contacts and names their ZIF positions: “missing contact at
+  ZIF pin 27” for one, or “missing contacts at ZIF pins …” for several.
+- An empty socket now reports “socket empty — no device contacts detected,”
+  separately from a missing programmer. Transport and cleanup failures remain
+  visible. Empty-socket behavior was tested on a real LT48UXP.
+- The existing session fixture override applies explicitly to Auto-ID. Generic
+  checking cannot know a chip's NC pins, which can require that override.
 
-These changes passed offline native and actual GUI worker checks. No new
-hardware qualification or device admissions are claimed. NEC uPD27C4000 has no
-published ID procedure in the inspected NEC datasheet; select it manually.
-See [Auto-ID audit](docs/EPROM_AUTO_ID_REAUDIT_20261203.md) and
+109 native Auto-ID cases and ten actual GTK worker cases passed. No device
+admissions or programming algorithms changed. The previous M27C160 `B1B0`
+report was resolved by cleaning the chip's pins; no new ID exception was added.
+See [socket contact checking](docs/SOCKET_CONTACT_CHECK.md) and
 [version history](VERSION_HISTORY.md).
 
 ## Install the Ubuntu package
 
-Download `lt48uxp_0.1.0-test.20261203.1_amd64.deb`, then:
+Download `lt48uxp_0.1.0-test.20261205.1_amd64.deb`, then:
 
 ```bash
-sudo apt install ./lt48uxp_0.1.0-test.20261203.1_amd64.deb
+sudo apt install ./lt48uxp_0.1.0-test.20261205.1_amd64.deb
 ```
 
 Launch **LabTool-48UXP** from the application menu, or run `labtool48-gtk`.
@@ -52,7 +52,7 @@ Dependencies are declared by the `.deb` and resolved by apt.
 
 ## Extract-and-run alternative
 
-Extract `lt48uxp-0.1.0-test.20261203.1-ubuntu26.04-amd64.tar.gz`, enter its
+Extract `lt48uxp-0.1.0-test.20261205.1-ubuntu26.04-amd64.tar.gz`, enter its
 `lt48uxp` directory, install runtime dependencies and run:
 
 ```bash

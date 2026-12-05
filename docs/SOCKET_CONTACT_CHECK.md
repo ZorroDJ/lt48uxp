@@ -1,8 +1,55 @@
 # Socket contact checking
 
-**Release update:** Included in `0.1.0-test.20261124.1`. The dated
-implementation and qualification record below describes preparation before
-publication. Its references to the previous release are historical.
+## EPROM Auto-ID correction — 2026-12-05
+
+Auto-ID now checks both contact rows from its existing resident `47 AA 55`
+scan before applying any signature voltage or reading IDs. Previously it used
+only the union of the rows to infer package size, allowing missing individual
+contacts to go unnoticed. The native C owner now stops on gaps in either row
+within the detected package span; GTK names the affected **ZIF pins** and asks
+the operator to check seating and adapter wiring. It does not silently retry.
+
+This generic check precedes identification and cannot know a part's NC pins.
+A legitimate NC pin can therefore cause a warning. The existing explicit
+**Options → Socket contact check → intentional fixture override** also applies
+to Auto-ID; it is captured for each request and bound into its native execution
+confirmation. Results label the bypass. Empty sockets, placement checks,
+resource validation and final cleanup are still enforced. A scan cannot detect
+missing pins outside its inferred package extent or establish continuity beyond
+an adapter. Device-specific selected-device checks remain separate.
+
+A successful scan with no contacts now returns distinct `LT48_SOCKET_EMPTY`,
+not `LT48_NOT_FOUND`. GTK says **“socket empty — no device contacts detected”**;
+an actual missing USB programmer continues to report “programmer not found.”
+Timeouts are not interpreted as empty sockets, and cleanup failures remain
+visible even when the primary result was empty or a contact mismatch.
+
+Verification: 109 native Auto-ID cases, native owner checks, ten actual GTK
+worker cases and the core regression executable passed under the resource
+guard. The contributor's first-six-byte contact patterns reproduce a missing
+ZIF27 and intact 42-pin package; tests also remove each interior contact on
+both rows, inject capture timeout, and verify fixture-policy digest binding.
+No ID read or voltage-setting command occurs on those rejected-contact cases.
+The real UXP empty-socket run returned twelve zero bytes, no signature attempt
+or USB09 sample, successful finalizer and released interface. Initial transport
+initialization timed out; loading the already-verified bridge firmware into
+volatile RAM restored communication. No nonvolatile programmer change was made.
+This correction is included in test.20261205.1. The earlier analysis directory
+and resource-guard logs are retained in the private research workspace. This
+public repository includes the authored tests; matching vendor resources must
+be supplied separately. No device support counts changed.
+
+**Correction, 2026-12-02:** The earlier coverage claim omitted the separate
+legacy `execute_read_worker`, used by EPROM Read. The shared gate covered the
+normal operation worker, but this older Read path initialized and armed the
+programmer directly. Therefore the November30 release can read an empty
+socket through that path. This was an implementation omission, not intentional
+EPROM policy. The local worker now uses the same contact initializer before
+arming, captures the fixture override in its prepared request, and retains
+pin-specific failure/cleanup reporting. Five actual legacy EPROM Read worker
+tests cover pass, mismatch, timeout, cancellation and explicit fixture bypass;
+the prior20mutating GUI cases also pass. No physical commands were issued.
+The EPROM Read correction was included in test.20261202.1. See [issue7 investigation](GITHUB_CONTRIBUTOR_FINDINGS.md).
 
 2026-11-23. Implemented in the local C/GTK application. The existing GitHub
 release has not been replaced by this work. Restart the desktop application
@@ -14,7 +61,9 @@ Socket contact checking is **enabled by default**. Normal GUI operations use a
 shared initializer on the same claimed programmer handle, before the device
 operation owner is called. This covers the 50 initialization sites in the normal
 operation worker and its phase helpers, including Program, Over Program, Erase,
-Secure, configuration operations and functional tests, as well as reads/checks.
+Secure, configuration operations and functional tests, as well as reads/checks
+dispatched through that worker. The separate legacy EPROM Read worker was
+added to the shared gate on2026-12-02, as explained above.
 
 The selected definition's pin code supplies required, prohibited and auxiliary
 contact masks. Device identification is separate: a missing electronic ID does

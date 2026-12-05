@@ -46,7 +46,9 @@ typedef enum lt48_status {
     LT48_CLEANUP_FAILED = 16,
     LT48_SAFETY_REJECTED = 17,
     LT48_FIRMWARE_REQUIRED = 18,
-    LT48_DEVICE_MISMATCH = 19
+    LT48_DEVICE_MISMATCH = 19,
+    LT48_SOCKET_EMPTY = 20,
+    LT48_CONTACT_MISMATCH = 21
 } lt48_status;
 
 typedef struct lt48_context lt48_context;
@@ -1436,6 +1438,9 @@ typedef struct lt48_auto_id_socket_observation {
     uint16_t first_half_position;
     uint16_t last_half_position;
     uint16_t package_pin_count;
+    /* ZIF1..24 use bits23..0; ZIF25..48 use bits0..23.
+     * Missing contacts within the detected package span; NC pins can appear. */
+    uint32_t missing_contact_mask[2];
 } lt48_auto_id_socket_observation;
 
 typedef struct lt48_auto_id_eprom_plan_info {
@@ -1463,6 +1468,7 @@ typedef struct lt48_auto_id_eprom_preparation {
     uint8_t device_address;
     int acquire_signature;
     unsigned char confirmation_sha256[LT48_SHA256_SIZE];
+    int socket_contact_bypass;
 } lt48_auto_id_eprom_preparation;
 
 typedef struct lt48_auto_id_eprom_execution_result {
@@ -1470,6 +1476,8 @@ typedef struct lt48_auto_id_eprom_execution_result {
     lt48_status finalizer_status;
     int finalizer_attempted;
     int signature_requested;
+    int socket_probe_completed;
+    int socket_contact_bypassed;
     int signature_attempted;
     int has_signature;
     int rails_may_be_active;
@@ -2950,8 +2958,14 @@ LT48_API lt48_status lt48_auto_id_eprom_prepare_layout(
     uint8_t bus, uint8_t address, int signature, int has_pin_hint,
     uint16_t pin_hint, lt48_auto_id_eprom_layout layout,
     lt48_auto_id_eprom_preparation *out);
-/* Recover and validate the layout bound by the preparation digest. Keeps the
- * existing preparation structure's binary layout unchanged. */
+/* Explicit session fixture override, bound into the confirmation digest.
+ * Empty socket and placement checks remain mandatory. Default APIs check contacts. */
+LT48_API lt48_status lt48_auto_id_eprom_prepare_layout_with_contact_policy(
+    uint8_t bus, uint8_t address, int signature, int has_pin_hint,
+    uint16_t pin_hint, lt48_auto_id_eprom_layout layout, int bypass,
+    lt48_auto_id_eprom_preparation *out);
+/* Recover and validate the layout and explicit contact policy bound by
+ * the preparation digest. */
 LT48_API lt48_status lt48_auto_id_eprom_preparation_layout(
     const lt48_auto_id_eprom_preparation *, lt48_auto_id_eprom_layout *out);
 /* Native owner requires the verified BYO idle image. Legacy execute without

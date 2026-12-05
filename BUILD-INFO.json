@@ -1,13 +1,13 @@
 {
-  "release": "0.1.0-test.20261203.1",
+  "release": "0.1.0-test.20261205.1",
   "target": "Ubuntu 26.04 amd64",
-  "source_upstream_commit": "2ba8431f96b1fd93b4a58c541deaef19b86ee246",
+  "source_upstream_commit": "f2991211",
   "new_device_lib": "1.0.710",
   "support_union": 15768,
-  "hardware_test_claims": "Intel27128A/B live Auto-ID, delayed repeat without Comm Test and selected-definition contacts passed2026-12-02. M27C160 and40-pin profiles qualified offline only; packaging performs no hardware operations.",
+  "hardware_test_claims": "Owner UXP empty-socket Auto-ID returned twelve zero scan bytes, no signature attempt, successful finalizer and released interface on2026-12-05. Missing-contact cases tested offline.",
   "vendor_inputs_included": false,
   "source_included": true,
-  "qualification": "docs/EPROM_IDENTITY_RESOLUTION.md; docs/live-qualification/INTEL_27128AB_ID_CONTACT_20261202.md; docs/SOCKET_CONTACT_CHECK.md",
-  "changes": "Captioned native toolbar icons; M27C800 mirrored ID and M27C160 lower-byte ID matching; MIT license. No new hardware qualification, programming changes or device admissions.",
+  "qualification": "docs/SOCKET_CONTACT_CHECK.md",
+  "changes": "EPROM Auto-ID contact gate, distinct empty-socket reporting and singular/plural pin diagnostics. No adapter changes or device admissions.",
   "license": "MIT"
 }

@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(labtool48uxp VERSION 0.8.13 LANGUAGES C)
+project(labtool48uxp VERSION 0.8.14 LANGUAGES C)
 option(LEGACY_AUTOID "Compile the previous Free48 Auto-ID policy (rollback only)" OFF)
 if(LEGACY_AUTOID)
  add_compile_definitions(LEGACY_AUTOID=1)

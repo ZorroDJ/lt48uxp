@@ -19,13 +19,15 @@ cp /mnt/Windows/.../LT48UXP_1440_WIN10.exe install/
 ```
 * Finally search on your desktop for the **Free48** icon and run it!
 
-```bash
-./install/labtool-setup.sh all --stage "/path/to/extracted/LabTool-48UXP"
-```
+Device resources (the 46 REZ databases behind Auto-ID) are extracted directly
+from the installer by the bundled `microshit/istool` helper, byte-verified
+against its embedded media map — no pre-extracted vendor directory needed.
+`./install/labtool-setup.sh --help` shows options; `all --stage "dir"` reuses an
+already-extracted tree if you prefer.
 
 See [installation details](install/README.md) for paths and cleanup options.
 
-# Free48 0.8.13
+# Free48 0.8.14
 
 Free48 is a Linux programmer application for **LabTool-48 and LabTool-48UXP**,
 maintained by **ZorroDJ, Northern Italy**. It started as a collection of patches

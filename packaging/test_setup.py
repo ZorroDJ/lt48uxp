@@ -2,6 +2,7 @@
 """Offline installer regressions. All writable paths and commands are isolated."""
 import os
 from pathlib import Path
+import hashlib
 import struct
 import subprocess
 import tempfile
@@ -84,7 +85,7 @@ class MediaInspectorTests(unittest.TestCase):
         cls.base = Path(cls.temp.name)
         cls.tool = cls.base / "istool"
         subprocess.run(["cc", "-std=c99", "-Wall", "-Wextra", "-Werror", "-O2",
-                        str(ROOT / "microshit/istool.c"), "-o", str(cls.tool)], check=True)
+                        str(ROOT / "microshit/istool.c"), "-o", str(cls.tool), "-lz"], check=True)
 
     @classmethod
     def tearDownClass(cls):
@@ -111,6 +112,120 @@ class MediaInspectorTests(unittest.TestCase):
         self.assertEqual(result.returncode, 2)
         self.assertIn("too many media records", result.stderr)
 
+
+
+
+class ExtractorTests(unittest.TestCase):
+    """Synthetic ISc( cabinet: validates the extractor beyond the real installer."""
+
+    @staticmethod
+    def build_cab(path):
+        import zlib
+        def u16(text):
+            return b"".join(struct.pack("<H", ord(c)) for c in text) + b"\x00\x00"
+        # libunshield obfuscated entry: the extractor applies the transform
+        # to the stored stream to obtain the file bytes below.
+        raw = b"stored-payload\x00more"
+        seed = 0
+        decoded = bytearray()
+        for byte in raw:
+            v = (byte ^ 0xD5) & 0xFF
+            v = ((v >> 2) | (v << 6)) & 0xFF
+            v = (v - (seed % 0x47)) & 0xFF
+            seed += 1
+            decoded.append(v)
+        plain = bytes(decoded)
+        chunk = zlib.compressobj(6, zlib.DEFLATED, -15)
+        packed = chunk.compress(b"compressed-payload-bytes") + chunk.flush()
+        c1_md5 = hashlib.md5(b"compressed-payload-bytes").digest()
+        c2_md5 = hashlib.md5(plain).digest()  # extracted bytes, not the stream
+        # volume 0: header. Volume 1: data blobs.
+        header = bytearray(struct.pack("<5I", 0x28635349, 0x04000898, 0, 0x200, 0x40))
+        header += bytes(64)                       # volume header area
+        cab = bytearray(0x240)
+        fto = 0x60
+        struct.pack_into("<I", cab, 0x0C, fto)
+        struct.pack_into("<I", cab, 0x14, 0x1C0)  # table size
+        struct.pack_into("<I", cab, 0x18, 0x1C0)
+        struct.pack_into("<I", cab, 0x1C, 1)      # dirs
+        struct.pack_into("<I", cab, 0x28, 2)      # files
+        struct.pack_into("<I", cab, 0x2C, 8)      # descriptor array offset
+        # Table layout (as in 14.40): [dir name offsets u32...] then the
+        # descriptor array at fto2, then the UTF-16 name pool. File names live
+        # inside each descriptor, not in the table head.
+        table = bytearray()
+        table += struct.pack("<I", 0x04)                    # dir0 name offset
+        table += u16("d") + b"\x00\x00"                     # dir names pool
+        table += u16("c1.bin") + b"\x00\x00"
+        table += u16("c2.bin") + b"\x00\x00"
+        fto2 = len(table)                                   # descriptor array
+        f0_name_off = 0x04 + len(u16("d")) + 2
+        f1_name_off = f0_name_off + len(u16("c1.bin")) + 2
+        struct.pack_into("<I", cab, 0x2C, fto2)
+        body = table + bytes(0x1C0 - len(table))
+        cab[fto:fto + len(body)] = body
+        # descriptors
+        data_off1 = 0x200  # inside data volume, after its own 0x200 header
+        payload1 = struct.pack("<H", len(packed)) + packed
+        data_off2 = 0x200 + len(payload1)
+        fd0 = struct.pack("<HQQ", 0x0004, len(b"compressed-payload-bytes"), len(payload1))
+        fd0 += struct.pack("<Q", data_off1) + c1_md5
+        fd0 += bytes(0x3A - len(fd0))
+        fd0 += struct.pack("<IH", f0_name_off, 0)
+        fd0 += bytes(0x55 - len(fd0))
+        fd0 += struct.pack("<H", 1)
+        fd1 = struct.pack("<HQQ", 0x0002, len(plain), len(plain))
+        fd1 += struct.pack("<Q", data_off2) + c2_md5
+        fd1 += bytes(0x3A - len(fd1))
+        fd1 += struct.pack("<IH", f1_name_off, 0)
+        fd1 += bytes(0x55 - len(fd1))
+        fd1 += struct.pack("<H", 1)
+        cab[fto + fto2:fto + fto2 + len(fd0)] = fd0
+        cab[fto + fto2 + 0x57:fto + fto2 + 0x57 + len(fd1)] = fd1
+        struct.pack_into("<I", header, 0x10, len(cab))  # descriptor size
+        header += bytes(0x200 - len(header))
+        header += cab
+        vol1 = struct.pack("<5I", 0x28635349, 0x04000898, 0, 0x200, 0)
+        vol1 += bytes(64) + bytes(0x200 - 84)
+        vol1 += payload1 + raw
+        path.write_bytes(bytes(header) + vol1)
+        return {"c1.bin": b"compressed-payload-bytes", "c2.bin": plain}
+
+    @classmethod
+    def setUpClass(cls):
+        cls.temp = tempfile.TemporaryDirectory(prefix="free48-extract-test-")
+        cls.base = Path(cls.temp.name)
+        cls.tool = cls.base / "istool"
+        subprocess.run(["cc", "-std=c99", "-Wall", "-Wextra", "-Werror", "-O2",
+                        str(ROOT / "microshit/istool.c"), "-o", str(cls.tool), "-lz"], check=True)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.temp.cleanup()
+
+    def test_extract_roundtrip(self):
+        import hashlib
+        cab = self.base / "mini.exe"
+        expected = self.build_cab(cab)
+        out = self.base / "out"
+        result = subprocess.run([str(self.tool), "extract", str(cab), str(out)],
+                                capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("EXTRACTED 2", result.stdout)
+        for name, content in expected.items():
+            self.assertEqual((out / name).read_bytes(), content)
+
+    def test_extract_rejects_corrupt_payload(self):
+        cab = self.base / "broken.exe"
+        self.build_cab(cab)
+        data = bytearray(cab.read_bytes())
+        data[-3] ^= 0xFF                      # damage the stored payload
+        cab.write_bytes(bytes(data))
+        out = self.base / "out-broken"
+        result = subprocess.run([str(self.tool), "extract", str(cab), str(out)],
+                                capture_output=True, text=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("md5 mismatch", result.stderr)
 
 if __name__ == "__main__":
     unittest.main()

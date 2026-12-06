@@ -174,7 +174,7 @@ def main():
                 'export LD_LIBRARY_PATH="$HERE/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"\n'
                 f'exec "$HERE/bin/{binary}" "$@"\n')
             launcher.chmod(0o755)
-        for name in ("README.md", "VERSION_HISTORY.md", "BUILD-INFO.json"):
+        for name in ("README.md", "BUILD-INFO.json"):
             shutil.copy2(doc / name, portable / name)
         shutil.copytree(ROOT / "docs", portable / "docs",
                         ignore=shutil.ignore_patterns("*~", "__pycache__", "*.pyc"))

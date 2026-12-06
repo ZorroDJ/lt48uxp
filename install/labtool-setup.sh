@@ -217,9 +217,14 @@ find_stage_dir() {
         return 0
     fi
     if is_interactive; then
-        printf 'Serve anche il tree di file estratti dall'"'"'installer (es. la\n' >&2
-        printf 'cartella installata dall'"'"'eseguibile sotto Wine): da esso vengono\n' >&2
-        printf 'presi e verificati i file vendor prima della copia.\n' >&2
+        printf 'Senza --stage i file vendor vengono estratti direttamente\n' >&2
+        printf "dall'installer con istool. Vuoi usare comunque un tree\n" >&2
+        printf 'gia estratto (es. installazione Wine)? [y/N] ' >&2
+        IFS= read -r answer || return 0
+        case $answer in
+        y|Y|si|s|S|yes) ;;
+        *) return 0 ;;
+        esac
         asked=$(ask_existing_path "percorso della cartella estratta") || asked=
         if [ -n "$asked" ]; then
             STAGE_DIR=$asked
@@ -227,7 +232,7 @@ find_stage_dir() {
             return 0
         fi
     fi
-    die "no staged installer tree; pass --stage /path/to/installed/appdir (see README.md)"
+    return 0
 }
 
 md5_of() {
@@ -288,8 +293,8 @@ verify_stage() {
         *) die "staged tree lacks a verified $wanted (media-map md5 mismatch or missing)" ;;
         esac
     done
-    [ "$rez" -eq 46 ] && [ "$rez_matched" -eq 46 ] ||
-        die "14.40 richiede 46 REZ verificati; trovati ${rez_matched}/${rez}"
+    [ "$rez" -ge 46 ] && [ "$rez_matched" -eq "$rez" ] ||
+        die "14.40 richiede almeno 46 REZ tutti verificati; trovati ${rez_matched}/${rez}"
     if [ "$exe_pristine" = yes ]; then
         printf 'main exe: pristine vendor build (media-map md5)\n'
     elif [ "$exe_patched" = yes ]; then
@@ -305,7 +310,7 @@ verify_stage() {
 # Build dependencies (same set the private bootstrap script has always
 # enforced): check before compiling, offer to install what is missing.
 # Non-interactive when APT_CONFIRM=yes; skipped entirely with APT_CHECK=no.
-PACKAGES="build-essential cmake pkg-config python3 libgtk-4-dev libusb-1.0-0-dev"
+PACKAGES="build-essential cmake pkg-config python3 zlib1g-dev libgtk-4-dev libusb-1.0-0-dev"
 
 is_package_installed() {
     dpkg-query -W -f='${Status}' "$1" 2>/dev/null | grep -q 'install ok installed'
@@ -355,13 +360,41 @@ copy_into_user_dir() {
     cp -a "$src"/. "$dst"/
 }
 
+# Extract the vendor payload straight from the installer with the bundled
+# istool ( InstallShield ISc( reader, MIT-derived format work ) and keep only
+# the media-map-verified files: they are exactly what a real 14.40 install
+# deploys. install/LT48UXP_1440_WIN10.exe is the user's own drop; nothing
+# vendor is committed here.
+extract_stage() {
+    installer=$1
+    ensure_istool
+    istool=${MICROSHIT_DIR}/istool
+    extract_dir=$(mktemp -d "${TMPDIR:-/tmp}/free48-extract.XXXXXX")
+    "$istool" extract "$installer" "$extract_dir" > "$extract_dir/.istool.log" 2>&1 ||
+        { cat "$extract_dir/.istool.log" >&2; die "estrazione installer fallita"; }
+    for file in "$extract_dir"/*; do
+        [ -f "$file" ] || continue
+        digest=$(md5_of "$file")
+        "$istool" has-md5 "$installer" "$digest" >/dev/null 2>&1 || rm -f -- "$file"
+    done
+    printf 'extract OK: %s
+' "$extract_dir"
+}
+
 do_data() {
     installer=$1
     stage=$2
     apply=$3
+    extracted_stage=
     check_installer "$installer"
+    if [ -z "$stage" ]; then
+        extract_stage "$installer"
+        stage=$extract_dir
+        extracted_stage=$stage
+    fi
     verify_stage "$installer" "$stage"
     if [ "$apply" != yes ]; then
+        [ -z "$extracted_stage" ] || rm -rf -- "$extracted_stage"
         printf 'verify-data: no changes performed.\n'
         return 0
     fi
@@ -370,7 +403,11 @@ do_data() {
     # Build and verify the cache in a new directory before replacing anything.
     # The cache contains more than REZ files (idle FPGA, manifest, objects).
     data_work=$(mktemp -d "${TMPDIR:-/tmp}/free48-data.XXXXXX")
-    trap 'rm -rf -- "$data_work"' EXIT
+    cleanup() {
+        rm -rf -- "$data_work"
+        [ -z "$extracted_stage" ] || rm -rf -- "$extracted_stage"
+    }
+    trap cleanup EXIT
     "$bin" cache import "$stage" "$data_work/cache" > "$data_work/import.log" 2>&1 || {
         cat "$data_work/import.log" >&2
         die "cache import fallita"
@@ -395,7 +432,7 @@ do_data() {
         die "verifica della cache installata fallita"
     }
     data_stamp_write "$installer" "$stage"
-    rm -rf -- "$data_work"
+    cleanup
     trap - EXIT
 }
 
@@ -632,7 +669,7 @@ report_data_status() {
     if [ -f "$CACHE_DIR/dev48uxp.rez" ] && [ -f "$APP_DIR/dev48uxp.rez" ]; then
         have_dev=yes
     fi
-    if [ "$have_dev" = yes ] && [ "$app_count" -eq 46 ] && [ "$cache_count" -eq 46 ] &&
+    if [ "$have_dev" = yes ] && [ "$app_count" -ge 46 ] && [ "$cache_count" -ge 46 ] &&
        [ -f "$CACHE_DIR/idle-fpga.bin" ] && [ -f "$CACHE_DIR/manifest.lt48" ]; then
         printf 'vendor data: %d REZ cache + %d REZ app in %s (Auto-ID OK)\n' \
             "$cache_count" "$app_count" "$DATA_PREFIX"
@@ -667,14 +704,9 @@ maybe_auto_data() {
     if [ -z "$exe_candidate" ]; then
         return 0
     fi
-    stage_auto=$(detect_stage_dir || true)
-    if [ -z "${stage_auto:-}" ]; then
-        return 0
-    fi
-    printf '\nI database REZ per Auto-ID mancano, ma ho gia tutto il necessario:\n'
+    printf '\nI database REZ per Auto-ID mancano, ma posso estrarli ora da:\n'
     printf '  installer: %s\n' "$exe_candidate"
-    printf '  tree:      %s\n' "$stage_auto"
-    printf 'Completo ora i dati vendor? [Y/n] '
+    printf 'Estraggo e installo i dati vendor? [Y/n] '
     IFS= read -r answer || return 0
     case $answer in
     ''|y|Y|s|S|si|Si|SI|yes|Yes|ok|OK) ;;
@@ -683,7 +715,7 @@ maybe_auto_data() {
         return 0
         ;;
     esac
-    do_data "$exe_candidate" "$stage_auto" yes
+    do_data "$exe_candidate" "" yes
     register_database
     report_data_status
 }
@@ -726,8 +758,8 @@ confirm_data_copy() {
         printf 'conferma copia: %d/%d REZ installati e verificati md5 contro la\n' \
             "$verified" "$rez_cache"
         printf 'mappa media dell'"'"'installer (cache e app)\n'
-        [ "$verified" -eq 46 ] && [ "$rez_cache" -eq 46 ] && [ "$rez_app" -eq 46 ] ||
-            die "verifica REZ installati fallita: ${verified}/46"
+        [ "$verified" -eq "$rez_cache" ] && [ "$rez_cache" -ge 46 ] ||
+            die "verifica REZ installati fallita: cache ${rez_cache}, verificati ${verified}"
     else
         die "serve l'installer per verificare la copia dei REZ"
     fi

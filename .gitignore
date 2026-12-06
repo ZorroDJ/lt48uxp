@@ -35,3 +35,6 @@ core.*
 
 # Vendor installer drop zone (never published)
 /install/*.[eE][xX][eE]
+
+# Bytecode cache of packaging tests
+__pycache__/

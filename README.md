@@ -2,7 +2,24 @@
   <img src="custom/Free48.png" alt="Free48" width="240">
 </p>
 
-# Free48 0.8.7
+# Super fast how to
+
+* Clone it:
+```bash
+git clone https://github.com/ZorroDJ/lt48uxp.git
+cd lt48uxp/install
+```
+* Copy the Windows installer to the install directory (just an example)
+```bash
+cp /mnt/Windows/.../LT48UXP_1440_WIN10.exe install
+```
+* Run install
+```bash
+./install/labtool-setup.sh
+```
+* Finnally search on your desktop for "Free48" icon and run it!
+
+# Free48 0.8.13
 
 Free48 is a Linux programmer application for **LabTool-48 and LabTool-48UXP**,
 maintained by **ZorroDJ, Northern Italy**. It started as a collection of patches
@@ -14,21 +31,13 @@ parallel-port support alongside USB.
 · [Build from source](#build-from-source)
 · [Upstream LT48UXP](https://github.com/ashurbanipal-labs/lt48uxp)
 
-Version **0.8.7** syncs lt48uxp's 20261202.1 Auto-ID fixes and adds the shared
-contact precheck to Free48's dedicated parallel EPROM Read, plus an original-style
-Pixel toolbar with a persistent Pin Check toggle.
+Version **0.8.13** completly wiped out old Auto-ID semantics introduced in 0.8.7 when synced to the original lt48uxp and introduced a 100% equivalent to the original LabTool48 software, correctly parsing REZ associated in pin sensing.
 
-Auto-ID now loads a verified baseline FPGA, supports explicit 40-pin JEDEC/ROM
-layouts and the corrected 42-pin word profile, and constrains matches by package
-pin count. USB, classic nibble and UXP byte routing are retained. Dedicated
-EPROM Read checks contacts on the same owned connection; an unavailable or
-failed check stops Read unless the Pin Check bypass is explicitly set.
-The square Pixel toolbar includes **Pin Check** immediately before **Read**.
-Pressed means contacts are checked; released means the shared check is bypassed.
-Its state is saved in preferences and restored at startup (enabled by default).
-Icons follow the GTK light/dark theme and are embedded in the application.
-Source-supported parallel operations connect on demand;
-manual device selection does not require Auto-ID first.
+Additional news:
+
+Free 48 supports connecting LabTool48 programmer via USB, classic nibble and UXP byte routing.
+**Any LabTool48, even on parallel, will support all devices. (if you have low voltage LV version)**
+Now **Pin Check** is done immediately before **Read**: you can bypass it by depressing the button:
 
 ![Free48 0.8.7 — Pixel toolbar and parallel LabTool-48](docs/images/free48-0.8.7.png)
 

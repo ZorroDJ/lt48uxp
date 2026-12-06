@@ -19,14 +19,6 @@ cp /mnt/Windows/.../LT48UXP_1440_WIN10.exe install/
 ```
 * Finally search on your desktop for the **Free48** icon and run it!
 
-The script checks build dependencies and installs Free48 for your user. Run
-`./install/labtool-setup.sh --help` for options, or `status` to check the desktop
-launcher and device resources.
-
-For device resources, you also need an **extracted 14.40 vendor installation**.
-The helper verifies its files against the installer; it does not yet unpack the
-installer itself. If the extracted directory is not detected, supply it with:
-
 ```bash
 ./install/labtool-setup.sh all --stage "/path/to/extracted/LabTool-48UXP"
 ```

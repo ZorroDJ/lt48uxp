@@ -7,17 +7,31 @@
 * Clone it:
 ```bash
 git clone https://github.com/ZorroDJ/lt48uxp.git
-cd lt48uxp/install
+cd lt48uxp
 ```
 * Copy the Windows installer to the install directory (just an example)
 ```bash
-cp /mnt/Windows/.../LT48UXP_1440_WIN10.exe install
+cp /mnt/Windows/.../LT48UXP_1440_WIN10.exe install/
 ```
 * Run install
 ```bash
 ./install/labtool-setup.sh
 ```
-* Finnally search on your desktop for "Free48" icon and run it!
+* Finally search on your desktop for the **Free48** icon and run it!
+
+The script checks build dependencies and installs Free48 for your user. Run
+`./install/labtool-setup.sh --help` for options, or `status` to check the desktop
+launcher and device resources.
+
+For device resources, you also need an **extracted 14.40 vendor installation**.
+The helper verifies its files against the installer; it does not yet unpack the
+installer itself. If the extracted directory is not detected, supply it with:
+
+```bash
+./install/labtool-setup.sh all --stage "/path/to/extracted/LabTool-48UXP"
+```
+
+See [installation details](install/README.md) for paths and cleanup options.
 
 # Free48 0.8.13
 
@@ -31,12 +45,18 @@ parallel-port support alongside USB.
 · [Build from source](#build-from-source)
 · [Upstream LT48UXP](https://github.com/ashurbanipal-labs/lt48uxp)
 
-Version **0.8.13** completly wiped out old Auto-ID semantics introduced in 0.8.7 when synced to the original lt48uxp and introduced a 100% equivalent to the original LabTool48 software, correctly parsing REZ associated in pin sensing.
+Version **0.8.13** reworks EPROM Auto-ID and contact diagnostics using the
+original LabTool 14.40 behaviour and REZ pin definitions. It preserves shared-ID
+catalogue aliases and distinguishes missing contacts, empty adapters and shifted
+insertion. The previous signature policy is excluded from the default build.
+AMD-compatible P5/TSOP48/x16 flash also has a separate software-ID path at 3.3 V;
+select a compatible device/adapter profile before using it.
 
 Additional news:
 
-Free 48 supports connecting LabTool48 programmer via USB, classic nibble and UXP byte routing.
-**Any LabTool48, even on parallel, will support all devices. (if you have low voltage LV version)**
+Free48 supports USB, classic nibble and UXP byte parallel connections.
+**USB and parallel share device engines; available operations depend on the
+selected device definition and the programmer hardware, including LV support.**
 Now **Pin Check** is done immediately before **Read**: you can bypass it by depressing the button:
 
 ![Free48 0.8.7 — Pixel toolbar and parallel LabTool-48](docs/images/free48-0.8.7.png)
@@ -73,6 +93,9 @@ device's available source-defined operations on either parallel transport.
   output file does not block the parallel READ or get silently overwritten.
 - Keyboard-friendly device selection: focus starts in the device-name field;
   double-clicking a result confirms it and closes the selector.
+- Enter confirms the default OK/Apply button in the buffer dialogs; Escape
+  closes them, Statistics Configuration and Select Contact Check. The GNOME
+  launcher now associates running windows with the Free48 SVG icon.
 - Auto-ID uses the selected USB or parallel transport and resumes after a
   successful connection. SPI/page data progress is measured in bytes rather
   than displaying an unknown `0/0` transaction count throughout the transfer.
@@ -224,9 +247,9 @@ Remove every chip and adapter before running the empty-socket test. Full
 parallel pin-test regression remains pending; successful digital readback does
 not measure analogue voltages or prove socket/fixture continuity.
 
-The dedicated EPROM Read paths report explicitly that the shared socket-contact
-precheck is not run there; source-specific checks may still apply. A completed
-READ or an all-FF image alone does not prove that a chip is present.
+Dedicated EPROM Read checks socket contacts on the same connection before
+reading, unless Pin Check is explicitly bypassed. A completed READ or an all-FF
+image alone does not prove that a chip is present or that its data is correct.
 
 **Help → Help Topics (F1)** follows the active GTK light/dark theme and opens
 without automatically selecting and highlighting the whole help text.
@@ -243,7 +266,6 @@ vendor files are not required for a public issue.
 - [Hardware self-test](docs/HARDWARE_SELF_TEST.md)
 - [Socket contact checking](docs/SOCKET_CONTACT_CHECK.md)
 - [Testing and reporting](docs/TESTING.md)
-- [Version history](VERSION_HISTORY.md)
 
 ## Credits
 

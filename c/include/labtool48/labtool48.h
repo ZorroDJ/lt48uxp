@@ -1447,6 +1447,8 @@ typedef struct lt48_auto_id_socket_observation {
     uint16_t first_half_position;
     uint16_t last_half_position;
     uint16_t package_pin_count;
+    uint16_t inserted_slots;
+    int supported_pin_count;
 } lt48_auto_id_socket_observation;
 
 typedef struct lt48_auto_id_eprom_plan_info {
@@ -3139,12 +3141,36 @@ typedef struct lt48_contact_check_profile {
     unsigned pin_count, alternate;
     size_t idle_size, alternate_size;
     unsigned char idle_fpga[2778], alternate_payload[476];
+    /* Fourth mask pair built from TPinCode group 2. Not serialized dwords. */
+    uint32_t adapter[2];
 } lt48_contact_check_profile;
+typedef enum lt48_contact_diagnosis_kind {
+    LT48_CONTACT_DEVICE_PRESENT,
+    LT48_CONTACT_NO_DEVICE,
+    LT48_CONTACT_EMPTY_ADAPTER,
+    LT48_CONTACT_POOR_CONTACT,
+    LT48_CONTACT_INSERTION_ERROR,
+    LT48_CONTACT_SHIFTED,
+    LT48_CONTACT_UNMATCHED
+} lt48_contact_diagnosis_kind;
+typedef struct lt48_contact_diagnosis {
+    lt48_contact_diagnosis_kind kind;
+    unsigned source_code; /* Original classification: 0 empty, 1 adapter,
+                           * 2 contacts, 3 placement/package, 4 accepted. */
+    unsigned inserted_slots, measured_pin_count, missing_pin_count;
+    uint8_t missing_package_pins[48], missing_zif_pins[48];
+} lt48_contact_diagnosis;
+/* Pure evaluation of a captured vector; no hardware I/O. check_empty_adapter
+ * corresponds to the original caller's explicit empty-adapter check. */
+LT48_API lt48_status lt48_contact_check_diagnose(
+    const lt48_contact_check_profile *, const unsigned char raw[12],
+    int check_empty_adapter, lt48_contact_diagnosis *);
 typedef struct lt48_contact_check_result {
     lt48_status operation_status, cleanup_status;
     unsigned attempted, capture_completed, cleanup_completed, matched;
     unsigned char raw[12];
     uint32_t observed[2], missing[2], unexpected[2];
+    lt48_contact_diagnosis diagnosis;
 } lt48_contact_check_result;
 LT48_API lt48_status lt48_installation_contact_check_profile(
     const lt48_installation *, size_t, lt48_contact_check_profile *);
@@ -5065,6 +5091,15 @@ LT48_API lt48_status lt48_programmer_execute_xp_flash(lt48_programmer *,
     const unsigned char *, size_t, unsigned char *, size_t,
     lt48_verify_margin_selection, unsigned, lt48_m37_id_decision_fn, void *, unsigned,
     lt48_xp_flash_result *);
+/* Low-voltage software ID using the selected adapter/pinout, never the EPROM
+ * signature provider. Currently admits the audited AMD x16 P5/48-pin 3.3 V
+ * method. No array transfer or automatic voltage escalation. Raw IDs remain
+ * in observation on NOT_FOUND; cleanup must still succeed. */
+LT48_API lt48_status lt48_xp_flash_validate_identity(const lt48_xp_flash_resources *);
+LT48_API lt48_status lt48_xp_flash_read_identity(const lt48_xp_flash_resources *,
+    const lt48_protocol_transport *, void *, lt48_auto_id_observation *, lt48_xp_flash_result *);
+LT48_API lt48_status lt48_programmer_read_xp_flash_identity(lt48_programmer *,
+    const lt48_xp_flash_resources *, unsigned, lt48_auto_id_observation *, lt48_xp_flash_result *);
 
 /* Segmented AMD AddTab word flash. Secure covers main-array protection;
  * permanent special-region locks are not exposed by this owner. */

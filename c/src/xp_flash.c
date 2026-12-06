@@ -85,6 +85,7 @@ static const struct xp_closure at17f_closures[]={
  {187,76,70,20,4194304,330,at17f_sector,1},
 };
 struct lt48_xp_flash_resources {
+    unsigned identity_class,identity_methods;
     const struct xp_shared_word_shape *shared;
     const struct xp_primary_erase *primary;
     unsigned tmp1962one,parallel20,sharp13,nxp18,emtc18,lpc16,nand15,tpi15,otp11;
@@ -381,6 +382,7 @@ static lt48_status xp_flash_open_impl(const lt48_installation *x,size_t device,l
     int n=snprintf(path,sizeof(path),"%s/%s",lt48_installation_path(x),(candidate==19||candidate==20)?"GDAE___.rez":intel?"GDAB___.rez":byte?"GDAA___.rez":pagebyte?"GDBA___.rez":page?"GDBAA__.rez":(at17f||c3)?"GDABA__.rez":"GDAAA__.rez");
     if(n<0||(size_t)n>=sizeof(path))return LT48_INVALID_ARGUMENT;
     r=calloc(1,sizeof(*r));if(!r)return LT48_NO_MEMORY;
+    r->identity_class=spec.catalogue.device_class;
 #define TRY(a) do{status=(a);if(status!=LT48_OK)goto fail;}while(0)
     TRY(lt48_rez_open(path,&r->rez));TRY(lt48_rez_sha256(r->rez,digest));
     for(unsigned i=0;i<32;i++)snprintf(hex+2*i,3,"%02x",digest[i]);
@@ -437,6 +439,14 @@ static lt48_status xp_flash_open_impl(const lt48_installation *x,size_t device,l
         TRY(lt48_rez_get_family_operation(r->rez,fi,i,&op));
         snprintf(name,sizeof(name),"W%x",op.wave);TRY(lt48_rez_find_resource(r->rez,name,&index));
         TRY(lt48_rez_get_wave_code(r->rez,index,&code));
+        /* Bind the audited software-ID wave and read-only MCU helper. */
+        if((op.operation_id==4&&code.wave_type==0)||(op.operation_id==16&&code.wave_type==6)) {
+            unsigned char hash[32];char text[65];lt48_sha256(code.data,code.data_size,hash);
+            for(unsigned n=0;n<32;n++)snprintf(text+2*n,3,"%02x",hash[n]);
+            if(op.operation_id==4&&!strcmp(text,"72d9640338f3ce3135c384c0348d40f9fe1e3fd47c1d07bd0c51ddb81bfce0a7"))r->identity_methods|=1;
+            if(op.operation_id==16&&code.load_address==0x5000&&
+               !strcmp(text,"6d4da24afb954ab22e016c8034e8df402342525640acd0561536f48716f92cb7"))r->identity_methods|=2;
+        }
         if(code.wave_type==0 && (op.operation_id<15 || ((sanyo256 || (candidate==15 && spec.definition_resource>=0xa6 && spec.definition_resource<=0xa9)) && op.operation_id==15))) {
             lt48_compact_wave *w=NULL;unsigned char *corrected=NULL;size_t code_size=code.data_size;
             if(page && spec.definition_resource==0x3d && op.operation_id==6){
@@ -647,7 +657,13 @@ typedef struct xp_session {
     lt48_compile_variable vars[8];uint32_t mode;
     lt48_runtime_configuration_value config[600];size_t config_count;
     unsigned char *config_image;size_t config_image_size;
+    unsigned identity_only;
 } xp_session;
+static void xp_progress(xp_session *s,lt48_execution_stage stage,size_t done,size_t total) {
+    if(s->identity_only&&stage==LT48_EXECUTION_READ_OPERATION)stage=LT48_EXECUTION_AUTO_ID_OPERATION;
+    if(s->identity_only&&stage==LT48_EXECUTION_READ_RECOVERY)stage=LT48_EXECUTION_AUTO_ID_FINALIZATION;
+    if(s->api->progress)s->api->progress(s->context,stage,done,total,0u,0u,0u);
+}
 static lt48_status run(xp_session *s,unsigned op) {
     /* These exact source profiles omit POWEROFF. The owner still resets,
      * clears every DAC channel and restores idle FPGA on every exit. */
@@ -808,12 +824,14 @@ static lt48_status setup(xp_session *s) {
 }
 static lt48_status cycle(xp_session *s,unsigned mode,uint32_t start,size_t length,
     const unsigned char *image,unsigned char *read,uint16_t vcc,lt48_xp_flash_result *out) {
+    xp_progress(s,LT48_EXECUTION_READ_OPERATION,0u,0u);
     for(unsigned j=0;j<4;j++)s->buffers[0][j]=(unsigned char)((start/s->r->element_bytes)>>(8*j));
     s->mode=mode;for(size_t i=0;i<s->r->var_count;i++)if(s->vars[i].variable_id==0)s->vars[i].value=vcc;
     lt48_status status=run(s,2);size_t width=s->r->element_bytes;size_t chunk=length/100;chunk-=chunk%width;if(!chunk)chunk=width;if(chunk>8192)chunk=8192;
     if(s->r->paired_program && mode==2){chunk-=chunk%4;if(!chunk)chunk=4;}
     if(s->r->page && mode==2)chunk=width*s->r->page->page;
     out->completed_bytes=0;
+    if(status==LT48_OK)xp_progress(s,LT48_EXECUTION_DEVICE_DATA,0u,length);
     for(size_t offset=0;status==LT48_OK&&offset<length;) {
         size_t n=length-offset;if(n>chunk)n=chunk;
         status=lt48_runtime_transport_session_wave_watchdog(s->wire,mode==1?5000:mode==11?10000:60000,0);
@@ -869,7 +887,8 @@ static lt48_status cycle(xp_session *s,unsigned mode,uint32_t start,size_t lengt
                 }
             }
         }
-        if(status==LT48_OK){offset+=n;out->completed_bytes=offset;}
+        if(status==LT48_OK){offset+=n;out->completed_bytes=offset;
+            xp_progress(s,LT48_EXECUTION_DEVICE_DATA,offset,length);}
     }
     /* DEVRESET must be sent even when the bulk worker failed. The final
      * uncancellable owner below also provides an independent reset path. */
@@ -1085,12 +1104,25 @@ static lt48_status page_secure(xp_session *s) {
 #include "../../NewDeviceLib/sources/nand15/owner.inc"
 #include "../../NewDeviceLib/sources/xp13/owner.inc"
 #include "../../NewDeviceLib/sources/tpi15/owner.inc"
-lt48_status lt48_xp_flash_execute(const lt48_xp_flash_resources *r,
+lt48_status lt48_xp_flash_validate_identity(const lt48_xp_flash_resources *r) {
+    if(!r)return LT48_INVALID_ARGUMENT;
+    return r->identity_class==2031&&r->identity_methods==3&&r->closure&&
+        r->closure->pinmap==5&&r->closure->pins==48&&r->nominal==330&&
+        r->element_bytes==2&&!r->id_table&&!r->shared?LT48_OK:LT48_UNSUPPORTED;
+}
+
+static lt48_status xp_flash_execute_impl(const lt48_xp_flash_resources *r,
     const lt48_protocol_transport *api,void *context,lt48_operation_kind op,uint32_t start,
     size_t length,const unsigned char *image,size_t size,unsigned char *read,size_t read_size,
     lt48_verify_margin_selection margin,unsigned margin_type,lt48_m37_id_decision_fn decide,void *decision_context,
-    lt48_xp_flash_result *out) {
+    lt48_xp_flash_result *out,lt48_auto_id_observation *identity) {
     if(!out||!api||!api->write||!api->read)return LT48_INVALID_ARGUMENT;
+    int identity_only=identity!=NULL;
+    if(identity_only) {
+        memset(identity,0,sizeof(*identity));memset(out,0,sizeof(*out));
+        lt48_status admitted=lt48_xp_flash_validate_identity(r);
+        if(admitted!=LT48_OK){out->operation_status=admitted;return admitted;}
+    }
     if(r && r->tpi15)return tpi15_execute(r,api,context,op,start,length,image,size,read,read_size,margin,margin_type,decide,decision_context,out);
     if(r && r->otp11)return xp13_otp_execute(r,api,context,op,start,length,image,size,read,read_size,margin,margin_type,decide,decision_context,out);
     if(r && r->nand15)return nand15_execute(r,api,context,op,start,length,image,size,read,read_size,margin,margin_type,decide,decision_context,out);
@@ -1098,10 +1130,10 @@ lt48_status lt48_xp_flash_execute(const lt48_xp_flash_resources *r,
     if(r && r->at29)return at29_execute(r,api,context,op,start,length,image,size,read,read_size,margin,margin_type,decide,decision_context,out);
     if(r && r->sst_page)return sst_page_execute(r,api,context,op,start,length,image,size,read,read_size,margin,margin_type,decide,decision_context,out);
     memset(out,0,sizeof(*out));out->first_mismatch=UINT32_MAX;
-    lt48_status status=lt48_xp_flash_validate(r,op,start,length,image,size);
+    lt48_status status=identity_only?LT48_OK:lt48_xp_flash_validate(r,op,start,length,image,size);
     if(status!=LT48_OK)return status;
     if(op==LT48_OPERATION_READ&&(!read||read_size<length))return LT48_BUFFER_TOO_SMALL;
-    status=lt48_xp_flash_validate_verify_options(r,op,margin,margin_type);
+    status=lt48_xp_flash_validate_verify_options(r,identity_only?LT48_OPERATION_READ:op,margin,margin_type);
     if(status!=LT48_OK)return status;
     if(r->paired_program && (op==LT48_OPERATION_PROGRAM || op==LT48_OPERATION_OVER_PROGRAM) &&
        ((start&3u) || (length&3u))) {
@@ -1129,7 +1161,7 @@ lt48_status lt48_xp_flash_execute(const lt48_xp_flash_resources *r,
         out->completed_bytes=status==LT48_OK?length:0;
         free(merged);return status;
     }
-    unsigned char *pending=malloc(length),*preserved=NULL;if(!pending)return LT48_NO_MEMORY;
+    unsigned char *pending=malloc(identity_only?1:length),*preserved=NULL;if(!pending)return LT48_NO_MEMORY;
     if(op==LT48_OPERATION_SECURE) {
         preserved=malloc(length);if(!preserved){free(pending);return LT48_NO_MEMORY;}
         lt48_xp_flash_result before;
@@ -1137,11 +1169,30 @@ lt48_status lt48_xp_flash_execute(const lt48_xp_flash_resources *r,
         if(status!=LT48_OK){*out=before;free(preserved);free(pending);return status;}
     }
     xp_session s={0};s.r=r;s.api=api;s.context=context;s.mode=1;memcpy(s.vars,r->vars,sizeof(s.vars));
+    s.identity_only=identity_only;
+    if(identity_only)for(size_t i=0;i<r->var_count;i++)
+        if(s.vars[i].kind==0&&s.vars[i].value>r->nominal)s.vars[i].value=0;
     for(unsigned j=0;j<4;j++)s.buffers[1][j]=(unsigned char)((r->capacity/r->element_bytes)>>(j*8));
-    status=lt48_runtime_transport_session_create(api,context,&s.wire);
+    /* Per-flush controller totals are not the array's progress. Keep the
+     * existing I/O/cancellation callbacks and publish completed byte blocks. */
+    lt48_protocol_transport wire_api=*api;wire_api.progress=NULL;
+    xp_progress(&s,LT48_EXECUTION_READ_OPERATION,0u,0u);
+    status=lt48_runtime_transport_session_create(&wire_api,context,&s.wire);
     if(status!=LT48_OK){free(preserved);free(pending);return status;}
     status=setup(&s);
-    if(status==LT48_OK)status=identify(&s,decide,decision_context);
+    if(status==LT48_OK&&identity_only) {
+        memset(s.buffers[4],0,32);memset(s.buffers[6],0,32);
+        status=run(&s,4);
+        if(status==LT48_OK) {
+            identity->has_manufacturer_id=identity->has_device_id=1;
+            identity->manufacturer_id=(uint16_t)(s.buffers[6][0]|(unsigned)s.buffers[6][1]<<8);
+            identity->device_id=(uint16_t)(s.buffers[4][0]|(unsigned)s.buffers[4][1]<<8);
+            identity->has_pin_count_hint=identity->has_device_class_hint=1;
+            identity->pin_count_hint=48;identity->device_class_hint=2031;
+            if(!identity->manufacturer_id||identity->manufacturer_id==255||identity->manufacturer_id==65535||
+               !identity->device_id||identity->device_id==255||identity->device_id==65535)status=LT48_NOT_FOUND;
+        }
+    } else if(status==LT48_OK)status=identify(&s,decide,decision_context);
     if(status==LT48_OK && r->tmp1962one && op!=LT48_OPERATION_ERASE)status=tmp1962one_readable(&s);
     if(status==LT48_OK&&(op==LT48_OPERATION_PROGRAM||op==LT48_OPERATION_OVER_PROGRAM)) {
         status=cycle(&s,op==LT48_OPERATION_PROGRAM?11:1,start,length,NULL,pending,r->nominal,out);
@@ -1181,7 +1232,7 @@ lt48_status lt48_xp_flash_execute(const lt48_xp_flash_resources *r,
         if(status==LT48_OK && out->mismatch_count)status=LT48_DEVICE_MISMATCH;
     } else if(status==LT48_OK && op==LT48_OPERATION_SECURE) {
         status=(r->page||r->word)?page_secure(&s):protection(&s,1);
-    } else if(status==LT48_OK) {
+    } else if(status==LT48_OK&&!identity_only) {
         if(op==LT48_OPERATION_VERIFY) {
             uint16_t volts[2]={margin_voltage(r,margin_type,0),margin_voltage(r,margin_type,1)};size_t n=2;
             if(margin==LT48_VERIFY_MARGIN_NOMINAL){volts[0]=r->nominal;n=1;}
@@ -1197,8 +1248,9 @@ lt48_status lt48_xp_flash_execute(const lt48_xp_flash_resources *r,
     if(status==LT48_OK&&(op==LT48_OPERATION_PROGRAM||op==LT48_OPERATION_OVER_PROGRAM))
         for(unsigned i=0;status==LT48_OK&&i<2;i++)status=checked_cycle(&s,4,start,length,image,pending,margin_voltage(r,margin_type,i),out);
     out->operation_status=status;
+    xp_progress(&s,LT48_EXECUTION_READ_RECOVERY,0u,0u);
     lt48_runtime_transport_session_close(s.wire);s.wire=NULL;
-    lt48_protocol_transport cleanup=*api;cleanup.cancelled=NULL;s.api=&cleanup;
+    lt48_protocol_transport cleanup=*api;cleanup.cancelled=NULL;cleanup.progress=NULL;s.api=&cleanup;
     out->cleanup_status=lt48_runtime_transport_session_create(&cleanup,context,&s.wire);
     if(out->cleanup_status==LT48_OK) {
         const unsigned char stop[]={0,0};unsigned char reply[512]={0};
@@ -1263,6 +1315,23 @@ lt48_status lt48_xp_flash_execute(const lt48_xp_flash_resources *r,
     }
     if(status==LT48_OK)out->completed_bytes=length;
     free(preserved);free(pending);return status;
+}
+
+lt48_status lt48_xp_flash_execute(const lt48_xp_flash_resources *r,
+    const lt48_protocol_transport *api,void *context,lt48_operation_kind op,uint32_t start,
+    size_t length,const unsigned char *image,size_t size,unsigned char *read,size_t read_size,
+    lt48_verify_margin_selection margin,unsigned margin_type,lt48_m37_id_decision_fn decide,
+    void *decision_context,lt48_xp_flash_result *out) {
+    return xp_flash_execute_impl(r,api,context,op,start,length,image,size,read,read_size,
+        margin,margin_type,decide,decision_context,out,NULL);
+}
+
+lt48_status lt48_xp_flash_read_identity(const lt48_xp_flash_resources *r,
+    const lt48_protocol_transport *api,void *context,lt48_auto_id_observation *identity,
+    lt48_xp_flash_result *out) {
+    if(!identity)return LT48_INVALID_ARGUMENT;
+    return xp_flash_execute_impl(r,api,context,LT48_OPERATION_AUTO_ID,0,0,NULL,0,NULL,0,
+        LT48_VERIFY_MARGIN_NOMINAL,0,NULL,NULL,out,identity);
 }
 
 lt48_status lt48_xp_atmel64_open_private(const lt48_installation *x,size_t device,lt48_xp_flash_resources **out){return xp_flash_open_impl(x,device,out,16);}

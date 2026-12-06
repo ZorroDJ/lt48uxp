@@ -3,6 +3,7 @@ Type=Application
 Name=Free48
 Comment=Free48 — independent LabTool-48/48UXP programmer frontend
 Icon=labtool48-uxp
+StartupWMClass=com.labtool48uxp.LabTool48
 Exec=labtool48-gtk
 Terminal=false
 Categories=Development;Electronics;

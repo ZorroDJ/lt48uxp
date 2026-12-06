@@ -1683,6 +1683,36 @@ lt48_status lt48_programmer_execute_xc7000(
     return status;
 }
 
+lt48_status lt48_programmer_read_xp_flash_identity(lt48_programmer *programmer,
+    const lt48_xp_flash_resources *resources,unsigned timeout_ms,
+    lt48_auto_id_observation *identity,lt48_xp_flash_result *out_result) {
+    if(!programmer||!resources||!identity||!out_result||!timeout_ms)return LT48_INVALID_ARGUMENT;
+    memset(identity,0,sizeof(*identity));memset(out_result,0,sizeof(*out_result));
+    lt48_status status=lt48_xp_flash_validate_identity(resources);
+    if(status!=LT48_OK){out_result->operation_status=status;return status;}
+    if(!programmer->interface_claimed||!programmer->bulk||!programmer->transport_ready||
+       programmer->execution_active||programmer->m37_read_armed||programmer->m37_operation_armed||
+       programmer->auto_id_eprom_armed)
+        return LT48_SAFETY_REJECTED;
+    programmer->execution_active=1;
+    programmer->execution_timeout_ms=timeout_ms<120000u?120000u:timeout_ms;
+    lt48_programmer_progress_publish_internal(programmer,LT48_EXECUTION_AUTO_ID_OPERATION,0,0,0,0,0);
+    lt48_protocol_transport transport={0};transport.write=native_write;transport.read=native_read;
+    transport.cancelled=native_cancelled;transport.progress=lt48_programmer_progress_publish_internal;
+    transport.progress_stage=LT48_EXECUTION_AUTO_ID_OPERATION;
+    status=lt48_xp_flash_read_identity(resources,&transport,programmer,identity,out_result);
+    programmer->execution_active=0;
+    programmer->execution_timeout_ms=0;
+    lt48_status release_status=release_claim(programmer);
+    if(status==LT48_OK&&release_status!=LT48_OK)status=LT48_CLEANUP_FAILED;
+    if(release_status!=LT48_OK&&out_result->cleanup_status==LT48_OK)
+        out_result->cleanup_status=LT48_CLEANUP_FAILED;
+    lt48_programmer_progress_publish_internal(programmer,LT48_EXECUTION_INTERFACE_RELEASE,0,0,1,1,1);
+    if(status==LT48_OK)
+        lt48_programmer_progress_publish_internal(programmer,LT48_EXECUTION_COMPLETE,0,0,1,1,1);
+    return status;
+}
+
 lt48_status lt48_programmer_execute_small_eprom(
     lt48_programmer *programmer,
     const lt48_small_eprom_resources *resources,
@@ -1848,8 +1878,9 @@ lt48_status lt48_programmer_execute_xp_flash(
         out_result->cleanup_status = LT48_CLEANUP_FAILED;
     lt48_programmer_progress_publish_internal(
         programmer, LT48_EXECUTION_INTERFACE_RELEASE, 0u, 0u, 1u, 1u, 1u);
-    lt48_programmer_progress_publish_internal(
-        programmer, LT48_EXECUTION_COMPLETE, 0u, 0u, 1u, 1u, 1u);
+    if (status == LT48_OK)
+        lt48_programmer_progress_publish_internal(
+            programmer, LT48_EXECUTION_COMPLETE, 0u, 0u, 1u, 1u, 1u);
     return status;
 }
 

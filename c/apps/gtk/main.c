@@ -150,6 +150,7 @@ typedef struct app_widgets {
     GtkWidget *auto_id_list;
     GtkWidget *auto_id_status;
     GtkWidget *auto_id_layout;
+    GtkWidget *auto_id_probe_hint;
     GtkWidget *auto_id_accept_button;
     GtkWidget *catalogue_cancel_button;
     GtkWidget *query_entry;
@@ -635,6 +636,10 @@ typedef struct eprom_auto_id_task {
     uint8_t address;
     unsigned timeout_ms;
     lt48_auto_id_eprom_layout layout;
+    size_t device_index;
+    unsigned socket_contact_bypass;
+    gboolean has_device_profile;
+    app_widgets *widgets;
 } eprom_auto_id_task;
 
 typedef struct eprom_auto_id_result {
@@ -643,6 +648,8 @@ typedef struct eprom_auto_id_result {
     lt48_installation *installation;
     lt48_auto_id_candidate *candidates;
     size_t candidate_count;
+    int flash_source;
+    char *failure;
 } eprom_auto_id_result;
 
 typedef struct auto_id_candidate_evidence {
@@ -6322,6 +6329,7 @@ static void eprom_auto_id_result_free(gpointer data) {
     if (result == NULL) return;
     lt48_installation_close(result->installation);
     g_free(result->candidates);
+    g_free(result->failure);
     g_free(result);
 }
 
@@ -6351,6 +6359,9 @@ static void auto_id_row_activated(
     auto_id_candidate_accept(NULL, user_data);
 }
 
+static lt48_status initialize_with_contacts(app_widgets *,const char *,size_t,
+    unsigned,GCancellable *,lt48_programmer *,unsigned,lt48_transport_info *,char **,unsigned *);
+
 static void eprom_auto_id_worker(
     GTask *task, gpointer source_object, gpointer task_data,
     GCancellable *cancellable
@@ -6363,7 +6374,6 @@ static void eprom_auto_id_worker(
     lt48_transport_info transport;
     unsigned char *idle=NULL;size_t idle_size=0;
     (void)source_object;
-    (void)cancellable;
     result->status = lt48_auto_id_eprom_prepare_layout(
         request->bus, request->address, 1, 0, 0u, request->layout, &preparation);
     if(result->status==LT48_OK)
@@ -6378,9 +6388,15 @@ static void eprom_auto_id_worker(
             result->status = lt48_programmer_open(
                 context, request->bus, request->address, &programmer);
     }
-    if (result->status == LT48_OK)
-        result->status = lt48_programmer_transport_initialize(
+    if (result->status == LT48_OK) {
+        if(request->has_device_profile)
+            result->status=initialize_with_contacts(request->widgets,
+                request->installation_path,request->device_index,
+                request->socket_contact_bypass,cancellable,programmer,
+                request->timeout_ms,&transport,&result->failure,NULL);
+        else result->status = lt48_programmer_transport_initialize(
             programmer, request->timeout_ms, &transport);
+    }
     if (result->status == LT48_OK)
         result->status = lt48_programmer_arm_auto_id_eprom(
             programmer, &preparation,
@@ -6410,6 +6426,86 @@ static void eprom_auto_id_worker(
     g_task_return_pointer(task, result, eprom_auto_id_result_free);
 }
 
+static lt48_status initialize_with_contacts(app_widgets *,const char *,size_t,
+    unsigned,GCancellable *,lt48_programmer *,unsigned,lt48_transport_info *,char **,unsigned *);
+
+static void flash_auto_id_worker(GTask *task,gpointer source_object,
+    gpointer task_data,GCancellable *cancellable) {
+    eprom_auto_id_task *request=task_data;
+    eprom_auto_id_result *result=g_new0(eprom_auto_id_result,1);result->flash_source=1;
+    lt48_xp_flash_resources *resources=NULL;lt48_programmer *programmer=NULL;
+    lt48_context *context=NULL;lt48_transport_info ready;lt48_auto_id_observation observation={0};
+    lt48_xp_flash_result execution={0};lt48_device_spec template;
+    (void)source_object;
+    result->status=lt48_installation_open(request->installation_path,&result->installation);
+    if(result->status==LT48_OK)result->status=lt48_installation_resolve_device(
+        result->installation,request->device_index,&template);
+    if(result->status==LT48_OK)result->status=lt48_xp_flash_open(
+        result->installation,request->device_index,&resources);
+    if(result->status==LT48_OK)result->status=lt48_xp_flash_validate_identity(resources);
+    if(result->status==LT48_OK&&request->parallel_path)
+        result->status=lt48_programmer_open_parallel_kind(request->parallel_path,
+            request->parallel_kind,request->timeout_ms,&programmer);
+    else if(result->status==LT48_OK) {
+        result->status=lt48_context_create(&context);
+        if(result->status==LT48_OK)result->status=lt48_programmer_open(
+            context,request->bus,request->address,&programmer);
+    }
+    if(result->status==LT48_OK)result->status=initialize_with_contacts(
+        request->widgets,request->installation_path,request->device_index,
+        request->socket_contact_bypass,cancellable,programmer,request->timeout_ms,
+        &ready,&result->failure,NULL);
+    if(result->status==LT48_OK)result->status=lt48_programmer_set_cancel_check(
+        programmer,gio_cancelled,cancellable);
+    if(result->status==LT48_OK) {
+        g_mutex_lock(&request->widgets->progress_mutex);
+        request->widgets->active_programmer=programmer;
+        g_mutex_unlock(&request->widgets->progress_mutex);
+        result->status=lt48_programmer_read_xp_flash_identity(
+            programmer,resources,request->timeout_ms,&observation,&execution);
+        if(execution.cleanup_status!=LT48_OK) {
+            g_free(result->failure);
+            result->failure=g_strdup_printf(
+                "Flash software ID at 3.3 V: raw %04X/%04X; %s; cleanup: %s. No identity accepted.",
+                observation.manufacturer_id,observation.device_id,
+                lt48_status_string(result->status),lt48_status_string(execution.cleanup_status));
+        }
+    }
+    result->execution.socket.package_pin_count=48;
+    result->execution.has_signature=observation.has_manufacturer_id&&observation.has_device_id;
+    result->execution.manufacturer_id=observation.manufacturer_id;
+    result->execution.device_id=observation.device_id;
+    lt48_xp_flash_close(resources);
+    g_mutex_lock(&request->widgets->progress_mutex);
+    if(request->widgets->active_programmer==programmer)request->widgets->active_programmer=NULL;
+    lt48_programmer_close(programmer);
+    g_mutex_unlock(&request->widgets->progress_mutex);
+    lt48_context_destroy(context);
+    if(result->status==LT48_OK) {
+        size_t count=0;
+        result->status=lt48_installation_rank_auto_id(result->installation,&observation,NULL,0,&count);
+        if(result->status==LT48_BUFFER_TOO_SMALL)result->status=LT48_OK;
+        if(result->status==LT48_OK&&count) {
+            result->candidates=g_new0(lt48_auto_id_candidate,count);
+            result->status=lt48_installation_rank_auto_id(result->installation,&observation,
+                result->candidates,count,&count);
+            for(size_t i=0;result->status==LT48_OK&&i<count;i++) {
+                lt48_device_spec spec;lt48_xp_flash_resources *candidate=NULL;
+                if(result->candidates[i].catalogue.device_class!=2031 ||
+                   lt48_installation_resolve_device(result->installation,result->candidates[i].device_index,&spec)!=LT48_OK ||
+                   spec.pin_count!=template.pin_count||spec.pinmap!=template.pinmap||
+                   spec.element_bits!=template.element_bits)continue;
+                lt48_status admitted=lt48_xp_flash_open(result->installation,
+                    result->candidates[i].device_index,&candidate);
+                if(admitted==LT48_OK)admitted=lt48_xp_flash_validate_identity(candidate);
+                lt48_xp_flash_close(candidate);
+                if(admitted==LT48_OK)result->candidates[result->candidate_count++]=result->candidates[i];
+            }
+        }
+    }
+    g_task_return_pointer(task,result,eprom_auto_id_result_free);
+}
+
 static void eprom_auto_id_finished(
     GObject *source, GAsyncResult *async_result, gpointer user_data
 ) {
@@ -6420,11 +6516,41 @@ static void eprom_auto_id_finished(
     gtk_widget_set_sensitive(widgets->auto_id_button, TRUE);
     if(widgets->auto_id_layout)gtk_widget_set_sensitive(widgets->auto_id_layout,TRUE);
     if (result == NULL || result->status != LT48_OK) {
-        char *message = result != NULL && result->status==LT48_UNSUPPORTED &&
+        char *message = result&&result->failure?g_strdup(result->failure):
+            result&&result->flash_source&&result->execution.has_signature?
+            g_strdup_printf("Flash software ID at 3.3 V: raw %04X/%04X; %s. "
+                "No identity accepted. Check the selected adapter/pinout and contacts; "
+                "the chip may not have entered ID mode.",result->execution.manufacturer_id,
+                result->execution.device_id,lt48_status_string(result->status)):
+            result&&result->flash_source?
+            g_strdup_printf("Selected-source flash Auto-ID: %s. No EPROM signature probe was applied.",
+                lt48_status_string(result->status)):
+            result!=NULL && !result->flash_source &&
+            result->status==LT48_SAFETY_REJECTED &&
+            result->execution.socket.inserted_slots != 0 ?
+            g_strdup_printf("Device inserted upwards %u slot(s): the contact span "
+                "starts at socket slot %u instead of the bottom of a %u-pin "
+                "layout. Reseat the chip and retry; no signature voltage applied.",
+                result->execution.socket.inserted_slots,
+                result->execution.socket.inserted_slots,
+                result->execution.socket.package_pin_count) :
+            result!=NULL && !result->flash_source &&
+            result->status==LT48_UNSUPPORTED &&
+            !result->execution.socket.supported_pin_count ?
+            g_strdup_printf("Socket probe reports an %u-pin contact span, which is "
+                "not a supported Auto-ID package (24/28/32/40/42/44 pins). Check "
+                "insertion or select the device manually; no signature voltage "
+                "applied.", result->execution.socket.package_pin_count) :
+            result != NULL && !result->flash_source &&
+            result->status==LT48_UNSUPPORTED &&
             result->execution.socket.package_pin_count==40 ?
             g_strdup("Socket probe reports a 40-pin span; this is not chip identity. "
                 "For a known 40-pin EPROM choose JEDEC or ROM, then Identify again. "
                 "Otherwise select the device manually. No signature voltage applied.") :
+            result != NULL && !result->flash_source &&
+            result->status==LT48_NOT_FOUND ?
+            g_strdup("No device detected on the socket (empty contact span). Seat "
+                "the EPROM fully at the bottom of the ZIF and retry.") :
             result != NULL && result->execution.has_signature ?
             g_strdup_printf("Auto-ID failed: %s (%u-pin raw IDs %04X/%04X); no identity accepted.",
                 lt48_status_string(result->status), result->execution.socket.package_pin_count,
@@ -6504,9 +6630,11 @@ static void eprom_auto_id_finished(
     g_hash_table_unref(auto_vendors);
     {
         char *message = g_strdup_printf(
-            "Auto-ID: %u-pin device, manufacturer ID 0x%02x, device ID "
+            "%s: %u-pin %s, manufacturer ID 0x%02x, device ID "
             "0x%02x — %zu compatible candidate%s. %s",
+            result->flash_source?"Flash software ID (3.3 V)":"Auto-ID",
             result->execution.socket.package_pin_count,
+            result->flash_source?"selected adapter profile":"device",
             result->execution.manufacturer_id,
             result->execution.device_id,
             result->candidate_count,
@@ -6543,6 +6671,7 @@ static void start_eprom_auto_id(app_widgets *widgets, guint connecting_tasks) {
     uint8_t bus = 0u;
     uint8_t address = 0u;
     const char *path;
+    gboolean flash_source=FALSE;
     gboolean ready = selected_programmer_ready(widgets);
     gboolean connecting = widgets->programmer_initializing && !ready;
     if (widgets->close_pending) return;
@@ -6558,8 +6687,27 @@ static void start_eprom_auto_id(app_widgets *widgets, guint connecting_tasks) {
     if (widgets->auto_id_candidate_evidence != NULL)
         g_array_set_size(widgets->auto_id_candidate_evidence, 0u);
     gtk_widget_set_sensitive(widgets->auto_id_accept_button, FALSE);
+    if(widgets->installation&&widgets->has_selected_device) {
+        lt48_device_spec spec;
+        lt48_status status=lt48_installation_resolve_device(widgets->installation,
+            widgets->selected_device_index,&spec);
+        if(status!=LT48_OK) {
+            gtk_label_set_text(GTK_LABEL(widgets->auto_id_status),"Selected source profile is unavailable; Auto-ID was not started.");
+            gtk_window_present(widgets->auto_id_window);return;
+        }
+        flash_source=spec.catalogue.device_class==2031;
+        if(!flash_source&&(spec.catalogue.device_class<2001||spec.catalogue.device_class>2004||spec.pin_count>44)) {
+            gtk_label_set_text(GTK_LABEL(widgets->auto_id_status),
+                "Auto-ID for this selected family is not implemented. No EPROM signature probe was applied.");
+            gtk_window_present(widgets->auto_id_window);return;
+        }
+    }
+    if(widgets->auto_id_layout)gtk_widget_set_visible(widgets->auto_id_layout,!flash_source);
+    if(widgets->auto_id_probe_hint)gtk_label_set_text(GTK_LABEL(widgets->auto_id_probe_hint),flash_source?
+        "Software flash ID — selected adapter/pinout, 3.3 V; no high-voltage signature":
+        "5 V EPROM pinout — identification applies 12 V to A9");
     gtk_label_set_text(GTK_LABEL(widgets->auto_id_status),
-                       "Identifying the inserted EPROM…");
+                       flash_source?"Identifying flash through the selected source…":"Identifying the inserted EPROM…");
     gtk_window_present(widgets->auto_id_window);
     if (!ready) {
         widgets->pending_hardware_action = PENDING_HARDWARE_AUTO_ID;
@@ -6591,15 +6739,19 @@ static void start_eprom_auto_id(app_widgets *widgets, guint connecting_tasks) {
     request->bus = bus;
     request->address = address;
     request->timeout_ms = 2000u;
+    request->device_index=widgets->selected_device_index;
+    request->has_device_profile=widgets->has_selected_device;
+    request->socket_contact_bypass=widgets->socket_contact_bypass;
+    request->widgets=widgets;
     request->layout=widgets->auto_id_layout ?
         (lt48_auto_id_eprom_layout)gtk_drop_down_get_selected(GTK_DROP_DOWN(widgets->auto_id_layout)) : LT48_AUTO_ID_LAYOUT_AUTO;
     if(widgets->auto_id_layout)gtk_widget_set_sensitive(widgets->auto_id_layout,FALSE);
     gtk_widget_set_sensitive(widgets->auto_id_button, FALSE);
     gtk_label_set_text(GTK_LABEL(widgets->device_status),
-                       "Identifying inserted EPROM…");
+                       flash_source?"Reading flash software ID…":"Identifying inserted EPROM…");
     task = tracked_task_new(widgets, NULL, eprom_auto_id_finished);
     g_task_set_task_data(task, request, eprom_auto_id_task_free);
-    g_task_run_in_thread(task, eprom_auto_id_worker);
+    g_task_run_in_thread(task,flash_source?flash_auto_id_worker:eprom_auto_id_worker);
     g_object_unref(task);
 }
 
@@ -10955,6 +11107,26 @@ static char *contact_unavailable_message(lt48_status status) {
 static char *contact_failure_message(const lt48_contact_check_result *checked,lt48_status status) {
     GString *message=g_string_new("SOCKET CHECK FAILED — device operation stopped.\n");
     if(checked->capture_completed) {
+        const lt48_contact_diagnosis *d=&checked->diagnosis;
+        switch(d->kind) {
+        case LT48_CONTACT_NO_DEVICE:g_string_append(message,"No device on socket!\n");break;
+        case LT48_CONTACT_EMPTY_ADAPTER:g_string_append(message,"An empty adapter on socket!\n");break;
+        case LT48_CONTACT_INSERTION_ERROR:g_string_append(message,"Device insertion error or damaged already!\n");break;
+        case LT48_CONTACT_SHIFTED:
+            g_string_append_printf(message,"Device inserted upwards %u slot(s)!\n",d->inserted_slots);break;
+        case LT48_CONTACT_UNMATCHED:
+            g_string_append_printf(message,"An unmatched device (%u pins), insertion shift %u slot(s)!\n",
+                d->measured_pin_count,d->inserted_slots);break;
+        case LT48_CONTACT_POOR_CONTACT:
+            if(d->missing_pin_count) {
+                g_string_append(message,"Poor contact at package pin(s): ");
+                for(unsigned i=0;i<d->missing_pin_count;i++)
+                    g_string_append_printf(message,"%s%u",i?", ":"",d->missing_package_pins[i]);
+                g_string_append(message,".\n");
+            }
+            break;
+        case LT48_CONTACT_DEVICE_PRESENT:break;
+        }
         g_string_append(message,"Missing contact at ZIF pin(s): ");contact_pin_list(message,checked->missing);
         g_string_append(message,"\nUnexpected contact at ZIF pin(s): ");contact_pin_list(message,checked->unexpected);
         g_string_append(message,"\nCheck seating, orientation and adapter wiring. Reprepare the operation after correcting it.");
@@ -13069,9 +13241,16 @@ static void operation_execute_worker(
         g_mutex_unlock(&work->widgets->progress_mutex);
         lt48_context_destroy(context);
         lt48_xp_flash_close(small);
-        result->message = g_strdup_printf("%s: %s · %zu bytes · %zu mismatches · cleanup %s",
-            lt48_operation_kind_name(request->operation), lt48_status_string(status),
-            completed.completed_bytes, completed.mismatch_count, lt48_status_string(completed.cleanup_status));
+        if(request->operation==LT48_OPERATION_READ)
+            result->message=g_strdup_printf("Read transfer: %s · %zu/%zu bytes · cleanup %s\n%s",
+                lt48_status_string(status),completed.completed_bytes,(size_t)request->length,
+                completed.cleanup_completed||completed.cleanup_status!=LT48_OK?
+                    lt48_status_string(completed.cleanup_status):"not run",status==LT48_OK?
+                "Data acquired into the device buffer; use Save to create a file. Contents have not been compared.":
+                "Device buffer unchanged; no completed image was acquired.");
+        else result->message = g_strdup_printf("%s: %s · %zu bytes · %zu mismatches · cleanup %s",
+                lt48_operation_kind_name(request->operation), lt48_status_string(status),
+                completed.completed_bytes, completed.mismatch_count, lt48_status_string(completed.cleanup_status));
         goto operation_execute_done;
     }
     if (status == LT48_OK && ((selected_spec.catalogue.device_class == 2034u && !(selected_spec.definition_resource>=0x2a && selected_spec.definition_resource<=0x2f)) || selected_spec.catalogue.device_class==2038u)) {
@@ -14444,6 +14623,37 @@ static gboolean buffer_dialog_close_requested(
         return FALSE;
     buffer_dialog_request_cancel(widgets, window);
     return TRUE;
+}
+
+/* Modal helper windows answer the keyboard like the old Windows dialogs:
+ * Enter presses the highlighted default button (OK/Apply) and Escape exits
+ * the dialog exactly like Cancel. Applied to the buffer save/load dialogs,
+ * the statistics configuration and the socket contact check. */
+static gboolean dialog_escape_close(
+    GtkWidget *widget, GVariant *args, gpointer data
+) {
+    gboolean handled = FALSE;
+    gboolean hide_on_close = FALSE;
+    (void)args;
+    (void)data;
+    g_signal_emit_by_name(widget, "close-request", &handled);
+    g_object_get(widget, "hide-on-close", &hide_on_close, NULL);
+    if (!handled && !hide_on_close)
+        gtk_window_destroy(GTK_WINDOW(widget));
+    return TRUE;
+}
+
+static void dialog_install_keys(GtkWindow *window, GtkWidget *default_widget) {
+    GtkEventController *keys;
+    if (default_widget != NULL && GTK_IS_WIDGET(default_widget))
+        gtk_window_set_default_widget(window, default_widget);
+    keys = gtk_shortcut_controller_new();
+    gtk_shortcut_controller_add_shortcut(
+        GTK_SHORTCUT_CONTROLLER(keys),
+        gtk_shortcut_new(
+            gtk_keyval_trigger_new(GDK_KEY_Escape, 0),
+            gtk_callback_action_new(dialog_escape_close, NULL, NULL)));
+    gtk_widget_add_controller(GTK_WIDGET(window), keys);
 }
 
 static void buffer_load(GtkButton *button, gpointer user_data) {
@@ -18393,6 +18603,7 @@ static GtkWidget *build_buffer_page(app_widgets *widgets) {
     g_signal_connect(
         widgets->load_image_window, "close-request",
         G_CALLBACK(buffer_dialog_close_requested), widgets);
+    dialog_install_keys(widgets->load_image_window, load_image_apply);
     g_signal_connect_swapped(load_image_help, "clicked",
                              G_CALLBACK(gtk_window_present),
                              widgets->help_window);
@@ -18467,6 +18678,7 @@ static GtkWidget *build_buffer_page(app_widgets *widgets) {
     g_signal_connect(
         widgets->save_image_window, "close-request",
         G_CALLBACK(buffer_dialog_close_requested), widgets);
+    dialog_install_keys(widgets->save_image_window, save_image_apply);
     g_signal_connect_swapped(save_image_help, "clicked",
                              G_CALLBACK(gtk_window_present),
                              widgets->help_window);
@@ -20517,7 +20729,7 @@ static GtkWidget *build_device_page(app_widgets *widgets) {
     gtk_window_set_modal(widgets->device_select_window, TRUE);
     gtk_window_set_hide_on_close(widgets->device_select_window, TRUE);
     gtk_window_set_default_size(widgets->device_select_window, 850, 600);
-    gtk_window_set_title(widgets->auto_id_window, "Auto Select EPROM");
+    gtk_window_set_title(widgets->auto_id_window, "Auto-ID");
     gtk_window_set_transient_for(widgets->auto_id_window, widgets->window);
     gtk_window_set_destroy_with_parent(widgets->auto_id_window, TRUE);
     gtk_window_set_modal(widgets->auto_id_window, TRUE);
@@ -20560,7 +20772,9 @@ static GtkWidget *build_device_page(app_widgets *widgets) {
     GtkWidget *identify_again=gtk_button_new_with_label("Identify");
     g_signal_connect(identify_again,"clicked",G_CALLBACK(plan_eprom_auto_id),widgets);
     gtk_box_prepend(GTK_BOX(auto_id_actions),identify_again);
-    gtk_box_append(GTK_BOX(auto_id_box),gtk_label_new("5 V EPROM pinout — identification applies 12 V to A9"));
+    widgets->auto_id_probe_hint=gtk_label_new("5 V EPROM pinout — identification applies 12 V to A9");
+    gtk_label_set_wrap(GTK_LABEL(widgets->auto_id_probe_hint),TRUE);
+    gtk_box_append(GTK_BOX(auto_id_box),widgets->auto_id_probe_hint);
     gtk_box_append(GTK_BOX(auto_id_box),widgets->auto_id_layout);
     g_signal_connect(widgets->auto_id_layout,"notify::selected",G_CALLBACK(auto_id_layout_changed),widgets);
     gtk_box_append(GTK_BOX(auto_id_box), widgets->auto_id_status);
@@ -22386,6 +22600,7 @@ static void contact_settings_show(GSimpleAction *action,GVariant *parameter,gpoi
     gtk_box_append(GTK_BOX(buttons),cancel);gtk_box_append(GTK_BOX(buttons),apply);gtk_box_append(GTK_BOX(box),buttons);
     g_signal_connect(cancel,"clicked",G_CALLBACK(contact_settings_cancel),w);
     g_signal_connect(apply,"clicked",G_CALLBACK(contact_settings_apply),w);
+    dialog_install_keys(window,apply);
     gtk_window_present(window);
 }
 
@@ -22506,7 +22721,7 @@ static GtkWidget *build_menu_bar(app_widgets *widgets) {
     g_menu_append(project, "Load Project", "win.project-load");
     g_menu_append(device_selection, "Change", "win.change-device");
     g_menu_append(
-        device_selection, "Auto Select EPROM", "win.auto-id");
+        device_selection, "Auto-ID (selected source / EPROM)", "win.auto-id");
     g_menu_append(
         device_selection, "Mass Production Mode", "win.mass-production");
     g_menu_append(device_editors, "Edit", "win.edit");
@@ -22921,6 +23136,7 @@ static GtkWindow *build_statistics_window(app_widgets *widgets) {
     g_signal_connect(apply, "clicked", G_CALLBACK(statistics_apply), widgets);
     g_signal_connect_swapped(cancel, "clicked",
                              G_CALLBACK(gtk_window_close), window);
+    dialog_install_keys(GTK_WINDOW(window), apply);
     return GTK_WINDOW(window);
 }
 
@@ -23151,6 +23367,7 @@ static void activate(GtkApplication *application, gpointer user_data) {
     GtkWidget *self_test;
     GtkWidget *footer;
     app_widgets *widgets = user_data;
+    gtk_window_set_default_icon_name("labtool48-uxp");
     if (widgets->window != NULL) {
         gtk_window_present(widgets->window);
         return;

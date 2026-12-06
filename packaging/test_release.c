@@ -44,6 +44,12 @@ int main(void) {
   assert(lt48_auto_id_eprom_preparation_layout(&prep,&decoded)==LT48_SAFETY_REJECTED);
  }
  lt48_auto_id_eprom_preparation prep;
+ lt48_auto_id_observation flash_identity;lt48_xp_flash_result flash_result;
+ assert(lt48_xp_flash_validate_identity(NULL)==LT48_INVALID_ARGUMENT);
+ unsigned no_flash_io=endpoint.calls;
+ assert(lt48_programmer_read_xp_flash_identity(&programmer,NULL,2000,
+     &flash_identity,&flash_result)==LT48_INVALID_ARGUMENT);
+ assert(endpoint.calls==no_flash_io);
  lt48_auto_id_eprom_execution_result identity;
  assert(lt48_auto_id_eprom_prepare_layout(7,6,1,0,0,LT48_AUTO_ID_LAYOUT_AUTO,&prep)==LT48_OK);
  unsigned before=endpoint.calls;

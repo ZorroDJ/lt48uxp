@@ -425,8 +425,10 @@ lt48_status lt48_parallel_owner_transport_bulk(
     size_t size,unsigned timeout_ms,size_t *out_transferred
 ) {
     lt48_parallel_owner_transport *s=context;
+    /* Shared chip owners use operation budgets above the discovery limit
+     * (e.g. XP flash 120 s). Preserve that budget on either parallel backend. */
     if(s==NULL || data==NULL || out_transferred==NULL ||
-       !timeout_ms || timeout_ms>60000u)return LT48_INVALID_ARGUMENT;
+       !timeout_ms)return LT48_INVALID_ARGUMENT;
     s->timeout_ms=timeout_ms;
     if(endpoint==2u || endpoint==4u)
         return transport_write(s,endpoint,data,size,out_transferred);

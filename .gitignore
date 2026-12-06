@@ -29,3 +29,9 @@ core.*
 !/custom/Free48.png
 !/custom/Free48.svg
 !/custom/Laboratorio di Ashurbanipal.png
+
+# Compiled helper of the install pipeline
+/microshit/istool
+
+# Vendor installer drop zone (never published)
+/install/*.[eE][xX][eE]

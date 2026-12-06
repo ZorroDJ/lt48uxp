@@ -3854,6 +3854,10 @@ static lt48_status installation_rank_auto_id(
     if (!observation->has_manufacturer_id && !observation->has_device_id &&
         !observation->has_pin_count_hint &&
         !observation->has_device_class_hint) return LT48_INVALID_ARGUMENT;
+    /* 14.40 00482940 skips the entire pool traversal when manufacturer is
+     * zero. The pool columns are indexed by DEVICE, not by socket pin. */
+    if(eprom_probe==2&&observation->has_manufacturer_id&&
+       observation->manufacturer_id==0u)return LT48_OK;
     if (installation->device_count > SIZE_MAX / sizeof(*candidates))
         return LT48_FORMAT_ERROR;
     candidates = calloc(
@@ -3876,7 +3880,11 @@ static lt48_status installation_rank_auto_id(
             entry.manufacturer_id != observation->manufacturer_id) continue;
         if (observation->has_device_id &&
             entry.device_id != observation->device_id) continue;
-        if (eprom_probe && (entry.unknown3 != 0u ||
+        /* 00423a20: selected catalogue mode (1 by default) minus pool
+         * column at runtime +0x18 must equal one. This is serialized
+         * unknown3, not a per-pin type array. Keep every matching alias. */
+        if(eprom_probe==2&&entry.unknown3!=0u)continue;
+        if (eprom_probe==1 && (entry.unknown3 != 0u ||
             !observation->has_pin_count_hint ||
             lt48_installation_resolve_device(installation, index, &spec) != LT48_OK ||
             spec.pin_count != observation->pin_count_hint)) continue;
@@ -3946,7 +3954,13 @@ lt48_status lt48_installation_rank_auto_id_eprom_execution(
         return status;
     }
     return installation_rank_auto_id(
-        installation, &observation, items, capacity, out_count, 1);
+        installation, &observation, items, capacity, out_count,
+#ifdef LEGACY_AUTOID
+        1
+#else
+        2
+#endif
+    );
 }
 
 /* A library record derives from an exact imported resource tuple. Runtime

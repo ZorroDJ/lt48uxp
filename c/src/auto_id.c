@@ -1,4 +1,5 @@
 #include <labtool48/labtool48.h>
+#include "internal.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -107,7 +108,12 @@ lt48_status lt48_auto_id_eprom_decode_socket(
     if (low >= 24u || high < low) return LT48_PROTOCOL_ERROR;
     out_observation->first_half_position = (uint16_t)(low + 1u);
     out_observation->last_half_position = (uint16_t)(high + 1u);
+    out_observation->inserted_slots = (uint16_t)low;
     out_observation->package_pin_count = (uint16_t)((high - low + 1u) * 2u);
+    out_observation->supported_pin_count =
+        lt48_auto_id_eprom_recipe_find(
+            out_observation->package_pin_count, &(lt48_auto_id_eprom_recipe){0}
+        ) == LT48_OK;
     return LT48_OK;
 }
 
@@ -289,7 +295,9 @@ lt48_status lt48_auto_id_eprom_execution_observation(
     const lt48_auto_id_eprom_execution_result *execution,
     lt48_auto_id_observation *out_observation
 ) {
+#ifdef LEGACY_AUTOID
     lt48_auto_id_eprom_recipe recipe;
+#endif
     if (execution == NULL || out_observation == NULL)
         return LT48_INVALID_ARGUMENT;
     memset(out_observation, 0, sizeof(*out_observation));
@@ -301,11 +309,18 @@ lt48_status lt48_auto_id_eprom_execution_observation(
     if (execution->interface_release_attempted &&
         execution->interface_release_status != LT48_OK)
         return LT48_CLEANUP_FAILED;
+#ifdef LEGACY_AUTOID
+    /* Legacy Free48 judgement: local recipe table plus strict invalid-ID
+     * rejection. Kept for regression parity; the default path follows the
+     * original 14.40 decision tree instead. */
     if (lt48_auto_id_eprom_recipe_find(
             execution->socket.package_pin_count, &recipe) != LT48_OK)
-        return LT48_NOT_FOUND;
+        return LT48_UNSUPPORTED;
+    if (!execution->socket.supported_pin_count)
+        return LT48_UNSUPPORTED;
     out_observation->has_pin_count_hint = 1;
-    if (execution->socket.first_half_position != 1u)
+    if (execution->socket.inserted_slots != 0u ||
+        execution->socket.first_half_position != 1u)
         return LT48_SAFETY_REJECTED;
     out_observation->pin_count_hint = execution->socket.package_pin_count;
     if (execution->has_signature) {
@@ -322,6 +337,33 @@ lt48_status lt48_auto_id_eprom_execution_observation(
         out_observation->device_id = execution->device_id;
     }
     return LT48_OK;
+#else
+    /* Original 14.40 decision tree (FUN_0043df80 -> dialog):
+     * - an unsupported pin span only refuses Auto-ID, it still reports the
+     *   measured span so the UI can echo "The %d pin device isn't supported!";
+     * - a shifted insertion keeps the same refusal as the legacy path;
+     * - manufacturer 0x00/0xFF (byte mode) is a captured, meaningful answer:
+     *   the original passes it to the device list and shows zero matching
+     *   models rather than reporting a missing device. 0xFFFF is the floating
+     *   word-mode equivalent. */
+    if (!execution->socket.supported_pin_count)
+        return LT48_UNSUPPORTED;
+    out_observation->has_pin_count_hint = 1;
+    out_observation->pin_count_hint = execution->socket.package_pin_count;
+    if (execution->socket.inserted_slots != 0u ||
+        execution->socket.first_half_position != 1u)
+        return LT48_SAFETY_REJECTED;
+    if (execution->has_signature) {
+        if (!execution->signature_requested ||
+            !execution->signature_attempted)
+            return LT48_PROTOCOL_ERROR;
+        out_observation->has_manufacturer_id = 1;
+        out_observation->manufacturer_id = execution->manufacturer_id;
+        out_observation->has_device_id = 1;
+        out_observation->device_id = execution->device_id;
+    }
+    return LT48_OK;
+#endif
 }
 
 #define AUTO_ID_PACKET_SIZE 512u
@@ -561,6 +603,77 @@ static lt48_status auto_id_probe(
     return status;
 }
 
+/* FUN_0043dc40 signature capture on the audited descriptor for the class.
+ * Same ordering as the vendor: power pins, both rails, 5/5/12 V, address
+ * pattern, fixed pin, 1 ms, 0x22 read-enable, manufacturer capture, ID
+ * select, 100 us, device capture, then 49 AA 55 after EVERY attempt. The
+ * descriptor is the same table the legacy code used (verified 1:1 against
+ * the 14.40 wave descriptors) — the difference is the decision tree and the
+ * acceptance semantics, not the wire bytes. */
+#ifndef LEGACY_AUTOID
+static lt48_status auto_id_original_signature(
+    auto_id_session *session, const lt48_auto_id_eprom_recipe *recipe,
+    lt48_auto_id_eprom_execution_result *result
+) {
+    unsigned attempts = 1u << recipe->address_pattern_pin_count;
+    unsigned pattern;
+    for (pattern = 0u; pattern < attempts; ++pattern) {
+        size_t bit;
+        lt48_status status;
+        ++result->address_patterns_attempted;
+        status = auto_id_set_power_pin(session, recipe->power_pin_a, 1u);
+        if (status == LT48_OK)
+            status = auto_id_set_power_pin(session, recipe->power_pin_b, 1u);
+        if (status == LT48_OK)
+            status = auto_id_set_rail_pin(session, 1u, recipe->rail_pin, 1u);
+        if (status == LT48_OK)
+            status = auto_id_set_rail_pin(session, 2u, recipe->rail_pin, 1u);
+        if (status == LT48_OK)
+            status = auto_id_set_voltage(
+                session, 1u, recipe->operating_vcc_centivolts);
+        if (status == LT48_OK)
+            status = auto_id_set_voltage(
+                session, 2u, recipe->operating_vcc_centivolts);
+        if (status == LT48_OK)
+            status = auto_id_set_voltage(
+                session, 3u, recipe->signature_vpp_centivolts);
+        for (bit = 0u; status == LT48_OK && bit < recipe->address_pattern_pin_count; ++bit) {
+            status = auto_id_q2(session, (uint8_t)(
+                recipe->address_pattern_pins[bit] * 4u +
+                ((pattern >> bit) & 1u)));
+        }
+        if (status == LT48_OK)
+            status = auto_id_q2(
+                session, (uint8_t)(recipe->fixed_pin * 4u + 1u));
+        if (status == LT48_OK) status = auto_id_delay_us(session, 1000u);
+        if (status == LT48_OK)
+            status = auto_id_set_rail_pin(
+                session, 3u, recipe->read_enable_pin, 1u);
+        if (status == LT48_OK)
+            status = auto_id_read_pin_bits(
+                session, recipe, &result->manufacturer_id);
+        if (status == LT48_OK)
+            status = auto_id_q2(
+                session, (uint8_t)(recipe->id_select_pin * 4u + 1u));
+        if (status == LT48_OK) status = auto_id_delay_us(session, 100u);
+        if (status == LT48_OK)
+            status = auto_id_read_pin_bits(session, recipe, &result->device_id);
+        if (status == LT48_OK) {
+            static const unsigned char reset[] = {0x49u,0xaau,0x55u};
+            status = auto_id_write_block(session, reset, sizeof(reset));
+            if (status == LT48_OK) status = auto_id_flush(session);
+        }
+        if (status != LT48_OK) return status;
+        if (result->manufacturer_id != 0u &&
+            result->manufacturer_id != 0xffu &&
+            result->manufacturer_id != 0xffffu) break;
+    }
+    result->has_signature = 1;
+    return LT48_OK;
+}
+#endif
+
+#ifdef LEGACY_AUTOID
 static lt48_status auto_id_acquire_signature(
     auto_id_session *session, const lt48_auto_id_eprom_recipe *recipe,
     lt48_auto_id_eprom_execution_result *result, int word_profile
@@ -617,9 +730,7 @@ static lt48_status auto_id_acquire_signature(
             );
             if (status != LT48_OK) return status;
         }
-        status = auto_id_q2(session, (uint8_t)(recipe->id_select_pin * 4u));
-        if (status != LT48_OK) return status;
-        status = word_profile ? LT48_OK : auto_id_q2(
+        status = auto_id_q2(
             session, (uint8_t)(recipe->fixed_pin * 4u + 1u));
         if (status != LT48_OK) return status;
         status = auto_id_delay_us(session, 1000u);
@@ -637,19 +748,21 @@ static lt48_status auto_id_acquire_signature(
         if (status != LT48_OK) return status;
         status = auto_id_read_pin_bits(session, recipe, &result->device_id);
         if (status != LT48_OK) return status;
-        if (result->manufacturer_id != 0u &&
-            result->manufacturer_id != 0xffu &&
-            result->manufacturer_id != 0xffffu) break;
-        if (pattern + 1u < attempts) {
+        {
             static const unsigned char reset[] = {0x49u,0xaau,0x55u};
             status = auto_id_write_block(session, reset, sizeof(reset));
             if (status == LT48_OK) status = auto_id_flush(session);
             if (status != LT48_OK) return status;
         }
+        if (result->manufacturer_id != 0u &&
+            result->manufacturer_id != 0xffu &&
+            result->manufacturer_id != 0xffffu) break;
     }
     result->has_signature = 1;
     return LT48_OK;
 }
+
+#endif
 
 static lt48_status auto_id_finalize(auto_id_session *session) {
     static const unsigned char finalizer[] = {0x49u,0xaau,0x55u};
@@ -675,6 +788,9 @@ static lt48_status auto_id_execute(
     lt48_auto_id_eprom_execution_result *out_result,
     const unsigned char *idle, size_t idle_size, lt48_auto_id_eprom_layout layout
 ) {
+#ifndef LEGACY_AUTOID
+    (void)layout; /* layout variants exist only in the LEGACY_AUTOID build */
+#endif
     auto_id_session session;
     struct timespec operation_started;
     struct timespec operation_finished;
@@ -722,8 +838,11 @@ static lt48_status auto_id_execute(
     }
     size_t setup_transfers=session.command_transfer_count;
     if(!acquire_signature)session.planned_command_transfer_count=setup_transfers+3u;
-    if(status==LT48_OK)status = auto_id_probe(&session, &out_result->socket);
-    if (status == LT48_OK && out_result->socket.first_half_position != 1u)
+#ifdef LEGACY_AUTOID
+    if (status == LT48_OK) status = auto_id_probe(&session, &out_result->socket);
+    if (status == LT48_OK && !out_result->socket.supported_pin_count)
+        status = LT48_UNSUPPORTED;
+    if (status == LT48_OK && out_result->socket.inserted_slots != 0u)
         status = LT48_SAFETY_REJECTED;
     if (status == LT48_OK && has_explicit_pin_hint &&
         out_result->socket.package_pin_count != explicit_pin_hint)
@@ -749,6 +868,38 @@ static lt48_status auto_id_execute(
                 &session, &out_result->recipe, out_result, word_profile);
         }
     }
+#else
+    /* Original 14.40 decision tree:
+     * 1. "No device on socket !" when the contact span is empty.
+     * 2. "The %d pin device isn't supported !" outside 24/28/32/40/42/44.
+     * 3. "Device inserted upwards %d slot(s) !" when the span does not
+     *    start at the bottom of the socket.
+     * 4. Descriptor signature with ONE audited descriptor per class (the
+     *    vendor has no JEDEC/ROM alternates nor a 40-pin ambiguity break:
+     *    the layout hint is a LEGACY_AUTOID-only concept). A captured
+     *    manufacturer 0x00/0xFF/0xFFFF is a meaningful answer for the
+     *    candidate list. */
+    if (status == LT48_OK) status = auto_id_probe(&session, &out_result->socket);
+    if (status == LT48_OK &&
+        out_result->socket.occupied_contact_mask == 0u)
+        status = LT48_NOT_FOUND;
+    if (status == LT48_OK && !out_result->socket.supported_pin_count)
+        status = LT48_UNSUPPORTED;
+    if (status == LT48_OK && out_result->socket.inserted_slots != 0u)
+        status = LT48_SAFETY_REJECTED;
+    if (status == LT48_OK && has_explicit_pin_hint &&
+        out_result->socket.package_pin_count != explicit_pin_hint)
+        status = LT48_SAFETY_REJECTED;
+    if (status == LT48_OK && acquire_signature) {
+        status = lt48_auto_id_eprom_recipe_find(
+            out_result->socket.package_pin_count, &out_result->recipe);
+        if (status == LT48_OK) {
+            out_result->signature_attempted = 1;
+            status = auto_id_original_signature(
+                &session, &out_result->recipe, out_result);
+        }
+    }
+#endif
     operation_finished = auto_id_now();
     out_result->operation_duration_ms = auto_id_elapsed_ms(
         operation_started, operation_finished);
@@ -778,12 +929,23 @@ lt48_status lt48_auto_id_eprom_execute(const lt48_protocol_transport *api,void *
 lt48_status lt48_auto_id_eprom_execute_resources_internal(
     const lt48_protocol_transport *api,void *ctx,const lt48_auto_id_eprom_preparation *p,
     const unsigned char *idle,size_t size,lt48_auto_id_eprom_execution_result *out) {
+    lt48_auto_id_eprom_layout layout;
+    lt48_status st;
     if(!p||!out)return LT48_INVALID_ARGUMENT;
     memset(out,0,sizeof(*out));out->operation_status=LT48_SAFETY_REJECTED;
     if(!lt48_auto_id_idle_valid_internal(idle,size))return LT48_SAFETY_REJECTED;
-    lt48_auto_id_eprom_layout layout;
-    lt48_status st=lt48_auto_id_eprom_preparation_layout(p,&layout);
+    st=lt48_auto_id_eprom_preparation_layout(p,&layout);
     if(st!=LT48_OK)return st;
+#ifdef LEGACY_AUTOID
     return auto_id_execute(api,ctx,p->acquire_signature,p->plan.has_explicit_pin_hint,
         p->plan.explicit_pin_hint,LT48_AUTO_ID_EPROM_HARDWARE_AUTHORIZATION,out,idle,size,layout);
+#else
+    (void)api;(void)ctx;(void)layout;
+    /* Default path: the original 14.40 decision tree in auto_id_execute.
+     * The vendor FPGA baseline upload is still performed by the owner (the
+     * idle argument below), separate from the decision tree itself. */
+    return auto_id_execute(api,ctx,p->acquire_signature,p->plan.has_explicit_pin_hint,
+        p->plan.explicit_pin_hint,LT48_AUTO_ID_EPROM_HARDWARE_AUTHORIZATION,out,
+        idle,size,layout);
+#endif
 }

@@ -288,10 +288,12 @@ lt48_status lt48_parallel_receive_internal(
 }
 
 /* Byte/SPP transport used by the XP/UXP parallel interface (9.50 LTKPB). */
+/* Discovery remains capped at 60 s. Identified-owner I/O accepts the source
+ * operation's full nonzero budget; wait_status uses 64-bit deadlines. */
 lt48_status lt48_parallel_byte_send_command_internal(
     lt48_parallel_port *port, uint8_t value, unsigned timeout_ms
 ) {
-    if (port == NULL || timeout_ms == 0u || timeout_ms > 60000u)
+    if (port == NULL || timeout_ms == 0u)
         return LT48_INVALID_ARGUMENT;
     if (!port->byte_identified) return LT48_SAFETY_REJECTED;
     return write_byte(port, value, 0x0du, timeout_ms);
@@ -300,7 +302,7 @@ lt48_status lt48_parallel_byte_send_command_internal(
 lt48_status lt48_parallel_byte_send_data_internal(
     lt48_parallel_port *port, uint8_t value, unsigned timeout_ms
 ) {
-    if (port == NULL || timeout_ms == 0u || timeout_ms > 60000u)
+    if (port == NULL || timeout_ms == 0u)
         return LT48_INVALID_ARGUMENT;
     if (!port->byte_identified) return LT48_SAFETY_REJECTED;
     return write_byte(port, value, 0x07u, timeout_ms);
@@ -309,8 +311,7 @@ lt48_status lt48_parallel_byte_send_data_internal(
 lt48_status lt48_parallel_byte_receive_internal(
     lt48_parallel_port *port, uint8_t *value, unsigned timeout_ms
 ) {
-    if (port == NULL || value == NULL || timeout_ms == 0u ||
-        timeout_ms > 60000u)
+    if (port == NULL || value == NULL || timeout_ms == 0u)
         return LT48_INVALID_ARGUMENT;
     if (!port->byte_identified) return LT48_SAFETY_REJECTED;
     return read_byte(port, value, timeout_ms);
@@ -394,7 +395,7 @@ static lt48_status monitor_ram_transfer(
     if (port == NULL || (input == NULL && output == NULL) ||
         (input != NULL && output != NULL) || size == 0u || size > 4096u ||
         address < 0x4000u || (uint32_t)address + size > 0xc000u ||
-        timeout_ms == 0u || timeout_ms > 60000u)
+        timeout_ms == 0u)
         return LT48_INVALID_ARGUMENT;
     if (!port->legacy_identified) return LT48_SAFETY_REJECTED;
     length_minus_one = (uint16_t)(size - 1u);
@@ -506,7 +507,7 @@ lt48_status lt48_parallel_byte_driver_fpga(
 lt48_status lt48_parallel_monitor_send_internal(
     lt48_parallel_port *port, uint8_t value, unsigned timeout_ms
 ) {
-    if (port == NULL || timeout_ms == 0u || timeout_ms > 60000u)
+    if (port == NULL || timeout_ms == 0u)
         return LT48_INVALID_ARGUMENT;
     if (!port->legacy_identified) return LT48_SAFETY_REJECTED;
     lt48_status status = nibble_send(port, value, 1, timeout_ms);
@@ -517,8 +518,7 @@ lt48_status lt48_parallel_monitor_send_internal(
 lt48_status lt48_parallel_monitor_receive_internal(
     lt48_parallel_port *port, uint8_t *value, unsigned timeout_ms
 ) {
-    if (port == NULL || value == NULL || timeout_ms == 0u ||
-        timeout_ms > 60000u) return LT48_INVALID_ARGUMENT;
+    if (port == NULL || value == NULL || timeout_ms == 0u) return LT48_INVALID_ARGUMENT;
     if (!port->legacy_identified) return LT48_SAFETY_REJECTED;
     lt48_status status = nibble_read(port, value, timeout_ms);
     if (status != LT48_OK) port->legacy_identified = 0;
@@ -528,7 +528,7 @@ lt48_status lt48_parallel_monitor_receive_internal(
 lt48_status lt48_parallel_monitor_sample_internal(
     lt48_parallel_port *port, uint8_t *value, unsigned timeout_ms
 ) {
-    if (port == NULL || value == NULL || timeout_ms == 0u || timeout_ms > 60000u)
+    if (port == NULL || value == NULL || timeout_ms == 0u)
         return LT48_INVALID_ARGUMENT;
     if (!port->legacy_identified) return LT48_SAFETY_REJECTED;
     lt48_status status = nibble_sample(port, value, timeout_ms);
@@ -539,7 +539,7 @@ lt48_status lt48_parallel_monitor_sample_internal(
 lt48_status lt48_parallel_owner_wait_ready_internal(
     lt48_parallel_port *port, int byte_mode, unsigned timeout_ms
 ) {
-    if (port == NULL || timeout_ms == 0u || timeout_ms > 60000u)
+    if (port == NULL || timeout_ms == 0u)
         return LT48_INVALID_ARGUMENT;
     if (byte_mode ? !port->byte_identified : !port->legacy_identified)
         return LT48_SAFETY_REJECTED;
@@ -551,8 +551,7 @@ lt48_status lt48_parallel_monitor_receive_command_internal(
     lt48_parallel_port *port, uint8_t command, uint8_t *value,
     unsigned timeout_ms
 ) {
-    if (port == NULL || value == NULL || timeout_ms == 0u ||
-        timeout_ms > 60000u) return LT48_INVALID_ARGUMENT;
+    if (port == NULL || value == NULL || timeout_ms == 0u) return LT48_INVALID_ARGUMENT;
     if (!port->legacy_identified) return LT48_SAFETY_REJECTED;
     lt48_status status = nibble_read_command(port, command, value, timeout_ms);
     if (status != LT48_OK) port->legacy_identified = 0;
@@ -563,8 +562,7 @@ lt48_status lt48_parallel_monitor_receive_ttl_internal(
     lt48_parallel_port *port, uint8_t command, int first, uint8_t *value,
     unsigned timeout_ms
 ) {
-    if(port==NULL || value==NULL || (first!=0 && first!=1) ||
-       timeout_ms==0u || timeout_ms>60000u)
+    if(port==NULL || value==NULL || (first!=0 && first!=1) || timeout_ms==0u)
         return LT48_INVALID_ARGUMENT;
     if(!port->legacy_identified)return LT48_SAFETY_REJECTED;
     lt48_status status=nibble_read_ttl(port,command,first,value,timeout_ms);
@@ -575,7 +573,7 @@ lt48_status lt48_parallel_monitor_receive_ttl_internal(
 lt48_status lt48_parallel_monitor_payload_internal(
     lt48_parallel_port *port, uint8_t value, unsigned timeout_ms
 ) {
-    if (port == NULL || timeout_ms == 0u || timeout_ms > 60000u)
+    if (port == NULL || timeout_ms == 0u)
         return LT48_INVALID_ARGUMENT;
     if (!port->legacy_identified) return LT48_SAFETY_REJECTED;
     lt48_status status = nibble_send(port, value, 0, timeout_ms);

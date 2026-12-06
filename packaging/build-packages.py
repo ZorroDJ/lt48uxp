@@ -126,7 +126,7 @@ def main():
         }
         doc = usr / "share/doc/free48"
         doc.mkdir(parents=True)
-        for name in ("README.md", "VERSION_HISTORY.md"):
+        for name in ("README.md",):
             shutil.copy2(ROOT / name, doc / name)
         (doc / "BUILD-INFO.json").write_text(json.dumps(build_info, indent=2) + "\n")
         check_install_surface(stage)
